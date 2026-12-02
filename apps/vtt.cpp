@@ -5,6 +5,7 @@
 #include "vtt/fusion.hpp"
 #include "vtt/gimbal.hpp"
 #include "vtt/metrics.hpp"
+#include "vtt/one_euro.hpp"
 #include "vtt/overlay.hpp"
 #include "vtt/selection.hpp"
 #include "vtt/tracker.hpp"
@@ -252,6 +253,7 @@ int run(const vtt::AppOptions& options) {
     vtt::Algorithm algorithm = options.algorithm;
     vtt::Tracker tracker(make_config(options, algorithm));
     vtt::TrackOutput track;
+    vtt::TrackOutput display;
     bool target_locked = false;
     if (roi) {
         tracker.init(frame, *roi);
@@ -260,6 +262,7 @@ int run(const vtt::AppOptions& options) {
         track.box = *roi;
         track.predicted = (roi->tl() + roi->br()) * 0.5;
     }
+    display = track;
     vtt::GimbalSim gimbal(options.gimbal, frame.size());
     const cv::Size frame_size = frame.size();
 
@@ -311,6 +314,7 @@ int run(const vtt::AppOptions& options) {
     fusion_config.min_confidence = options.detector_confidence;
     fusion_config.auto_lock = options.auto_lock;
     vtt::DetectionFusion fusion(fusion_config);
+    vtt::BoxSmoother smoother(options.smooth_min_cutoff, options.smooth_beta);
     std::optional<vtt::Detection> last_detection;
     long reanchors = 0;
     long refines = 0;
@@ -336,8 +340,10 @@ int run(const vtt::AppOptions& options) {
         last_latency = 0.0;
         selector.cancel_drag();
         fusion.on_target_changed(false);
+        smoother.reset();
     };
-    const auto lock_target = [&](const cv::Rect2d& box, bool from_detector = false) {
+    const auto lock_target = [&](const cv::Rect2d& box, bool from_detector = false,
+                                  bool reset_smooth = true) {
         if (box.width < 2.0 || box.height < 2.0) {
             return;
         }
@@ -348,6 +354,9 @@ int run(const vtt::AppOptions& options) {
         track.box = box;
         track.predicted = (box.tl() + box.br()) * 0.5;
         fusion.on_target_changed(true, from_detector);
+        if (reset_smooth) {
+            smoother.reset();
+        }
     };
     const auto apply_events = [&]() {
         for (const vtt::SelectionEvent& event : pointer.events) {
@@ -384,7 +393,7 @@ int run(const vtt::AppOptions& options) {
     const auto compose = [&](bool is_paused) {
         cv::Mat canvas = frame.clone();
         const vtt::Telemetry telemetry{algorithm, index, loop_rate.rate(), last_latency, is_paused};
-        vtt::draw_overlay(canvas, track, gimbal, telemetry, overlay);
+        vtt::draw_overlay(canvas, display, gimbal, telemetry, overlay);
         if (gui) {
             if (const std::optional<cv::Rect2d> band = selector.rubber_band()) {
                 draw_rubber_band(canvas, *band);
@@ -456,10 +465,11 @@ int run(const vtt::AppOptions& options) {
                 }
                 const vtt::FusionDecision decision = fusion.on_detection(*detection, index);
                 if (decision.action != vtt::FusionAction::None) {
-                    lock_target(decision.box, true);
+                    const bool is_refine = decision.action == vtt::FusionAction::Refine;
+                    lock_target(decision.box, true, !is_refine);
                     if (decision.action == vtt::FusionAction::Reanchor) {
                         ++reanchors;
-                    } else if (decision.action == vtt::FusionAction::Refine) {
+                    } else if (is_refine) {
                         ++refines;
                     }
                 }
@@ -480,8 +490,14 @@ int run(const vtt::AppOptions& options) {
         const double dt = from_file ? 1.0 / source_fps : std::max(wall_dt, 1e-3);
         const bool has_target = track.state == vtt::TrackState::Tracking ||
                                 track.state == vtt::TrackState::Occluded;
+        display = track;
+        std::optional<cv::Point2d> smoothed_centre;
+        if (options.smooth && has_target) {
+            display.box = smoother.filter(track.box, dt);
+            smoothed_centre = (display.box.tl() + display.box.br()) * 0.5;
+        }
         const std::optional<cv::Point2d> aim =
-            has_target ? std::optional<cv::Point2d>((track.box.tl() + track.box.br()) * 0.5)
+            has_target ? std::optional<cv::Point2d>((display.box.tl() + display.box.br()) * 0.5)
                        : std::nullopt;
         const vtt::GimbalState gimbal_state = gimbal.step(aim, dt);
 
@@ -490,7 +506,7 @@ int run(const vtt::AppOptions& options) {
             accuracy.add(track.box, *gt);
         }
         if (csv) {
-            csv->write(index, last_latency, track, gimbal_state, gt);
+            csv->write(index, last_latency, track, gimbal_state, gt, smoothed_centre);
         }
 
         if (gui || writer.isOpened()) {

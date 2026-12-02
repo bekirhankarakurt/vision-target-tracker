@@ -77,9 +77,13 @@ camera -> vtt (tracker, GUI) --UDP JPEG frames--> python/vtt_detector_server.py 
 |---|---|
 | Nothing locked, `--auto-lock`, 2 consistent detections | lock onto the object |
 | Locked target overlaps a detection | target becomes *detector-backed* |
-| Backed target, IoU 0.30-0.75 with a fresh detection | **refine** now, shifted by the tracker's own motion since that frame (hides the reply delay) |
+| Backed target, IoU 0.30-0.75 with a fresh detection | **refine** when the motion-compensated box is outside a deadband of the current tracker box; the lock moves halfway toward that detection |
 | Backed target, IoU < 0.30 twice in a row, or `LOST` | **re-anchor** on the detection |
 | Target the detector never confirmed (a cup you clicked) | never overridden |
+
+Refine estimates speed as the mean centre velocity over the last 8 tracking frames. The detection is shifted by velocity times its age only when that speed is above 1.5 px/frame. A still target keeps a zero shift, so tracker jitter stays out of the next lock. After the shift, refine is skipped when the centre offset is under 8% of the current width and of the current height, and both side ratios are within 15% of 1. Otherwise the lock moves halfway from the current box to the shifted detection, centre and size separately.
+
+The box drawn on screen and the gimbal aim point pass through a One Euro filter while the state is tracking or occluded (minimum cutoff 1.5 Hz, beta 0.02). `--smooth-min-cutoff`, `--smooth-beta`, and `--no-smooth` change or disable it. The filter resets on lock, release, and re-anchor, and it keeps its state across a refine so the picture does not jump. Accuracy metrics and the CSV columns `x,y,w,h,cx,cy` stay on the raw tracker box. Each telemetry row appends `smooth_cx,smooth_cy`.
 
 Detections are compared with the tracker box of the frame they were computed on, not the current one. The server drops frames that queued up while YOLO was busy, so it always answers the newest frame.
 
@@ -111,7 +115,7 @@ detector rtt ms  mean …  p50 …  p95 …, replies N, refines N, re-anchors N
 | JPEG + UDP | Resize to at most 640 px wide, JPEG-encode, send. | Inside `rtt`, ahead of `yolo`. |
 | YOLO | Inference. `--half` is FP16 on CUDA (default on when CUDA is available; `--no-half` disables it). The server warms up on a blank image before it prints `detector ready`. `--imgsz` sets the inference size. | `yolo NN ms` |
 | Reply | UDP reply matched to the frame id. | `rtt` (JPEG + network + YOLO + scheduling). The gap `rtt − yolo` is everything except inference. |
-| Fusion | Refine or re-anchor on the tracker thread after the reply is parsed. | `refines` and `re-anchors` in the status line and the exit summary. |
+| Fusion | Refine or re-anchor on the tracker thread after the reply is parsed. A still target stays inside the refine deadband. | `refines` and `re-anchors` in the status line and the exit summary. |
 
 ## Requirements
 
@@ -148,6 +152,8 @@ vtt [options]
       --detector HOST:PORT  YOLO detect + track (UDP)          --detector-listen N   Reply port (5602)
       --detect-every N      Send every Nth frame (1..30)       --det-conf X      Min detection confidence (0.5)
       --auto-lock           Lock from detections when idle
+      --smooth-min-cutoff HZ  One Euro min cutoff (1.5)       --smooth-beta V   One Euro beta (0.02)
+      --no-smooth           Raw box for the overlay and the gimbal aim
       --hfov DEG            Scene camera FOV (60)              --max-rate DPS    Gimbal rate limit (120)
       --pid-kp/-ki/-kd X    PID gains (10 / 20 / 0.1)          --max-accel DPS2  Gimbal accel limit (600)
       --headless            No window (needs --roi or --gt)    --csv PATH        Per-frame telemetry CSV

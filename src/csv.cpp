@@ -49,11 +49,12 @@ CsvWriter::CsvWriter(const std::string& path) : out_(path) {
 std::string CsvWriter::header() {
     return "frame,latency_ms,state,x,y,w,h,cx,cy,psr,scale,pred_x,pred_y,vx,vy,"
            "pan_deg,tilt_deg,pan_rate_dps,tilt_rate_dps,pan_err_deg,tilt_err_deg,"
-           "gt_x,gt_y,gt_w,gt_h,iou,center_err";
+           "gt_x,gt_y,gt_w,gt_h,iou,center_err,smooth_cx,smooth_cy";
 }
 
 void CsvWriter::write(long frame, double latency_ms, const TrackOutput& track,
-                      const GimbalState& gimbal, const std::optional<cv::Rect2d>& truth) {
+                      const GimbalState& gimbal, const std::optional<cv::Rect2d>& truth,
+                      const std::optional<cv::Point2d>& smoothed_centre) {
     const cv::Rect2d& b = track.box;
     out_ << frame << ',' << latency_ms << ',' << to_string(track.state) << ',' << b.x << ',' << b.y
          << ',' << b.width << ',' << b.height << ',' << b.x + 0.5 * b.width << ','
@@ -67,6 +68,11 @@ void CsvWriter::write(long frame, double latency_ms, const TrackOutput& track,
              << ',' << iou(b, *truth) << ',' << center_error(b, *truth);
     } else {
         out_ << ",,,,,,";
+    }
+    if (smoothed_centre) {
+        out_ << ',' << smoothed_centre->x << ',' << smoothed_centre->y;
+    } else {
+        out_ << ",,";
     }
     out_ << '\n';
 }

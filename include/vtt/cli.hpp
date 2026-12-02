@@ -37,6 +37,9 @@ struct AppOptions {
     int detect_every = 1;               ///< Send every Nth frame to the detector (1..30).
     double detector_confidence = 0.5;   ///< Minimum detection confidence (0..1).
     bool auto_lock = false;             ///< Lock onto detections when nothing is locked.
+    double smooth_min_cutoff = 1.5;     ///< One Euro minimum cutoff (Hz) for the drawn box.
+    double smooth_beta = 0.02;          ///< One Euro speed coefficient (1/px).
+    bool smooth = true;                 ///< Smooth the drawn box and the gimbal aim point.
     bool show_help = false;
     bool show_version = false;
 };

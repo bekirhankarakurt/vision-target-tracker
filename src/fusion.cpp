@@ -5,6 +5,9 @@
 #include <cmath>
 #include <istream>
 #include <sstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace vtt {
 namespace {
@@ -52,6 +55,64 @@ bool read_optional_infer_ms(std::istream& in, std::optional<double>& infer_ms) {
     }
     infer_ms = ms;
     return true;
+}
+
+cv::Point2d box_centre(const cv::Rect2d& box) {
+    return {box.x + 0.5 * box.width, box.y + 0.5 * box.height};
+}
+
+void validate_fusion_config(const FusionConfig& config) {
+    auto bad = [](const char* what) {
+        throw std::invalid_argument(std::string("invalid fusion configuration: ") + what);
+    };
+    if (config.motion_window < 2 || config.motion_window > 120) {
+        bad("motion_window must be from 2 to 120");
+    }
+    if (!std::isfinite(config.min_motion_px) || config.min_motion_px < 0.0) {
+        bad("min_motion_px must be finite and >= 0");
+    }
+    if (!std::isfinite(config.refine_deadband) || config.refine_deadband < 0.0 ||
+        config.refine_deadband > 1.0) {
+        bad("refine_deadband must be in [0, 1]");
+    }
+    if (!std::isfinite(config.refine_size_tolerance) || config.refine_size_tolerance < 0.0 ||
+        config.refine_size_tolerance > 1.0) {
+        bad("refine_size_tolerance must be in [0, 1]");
+    }
+    if (!std::isfinite(config.refine_blend) || config.refine_blend < 0.0 || config.refine_blend > 1.0) {
+        bad("refine_blend must be in [0, 1]");
+    }
+}
+
+/// Centre and size, each moved @p blend of the way from @p from toward @p to.
+cv::Rect2d blend_rect(const cv::Rect2d& from, const cv::Rect2d& to, double blend) {
+    const cv::Point2d a = box_centre(from);
+    const cv::Point2d b = box_centre(to);
+    const double x = a.x + blend * (b.x - a.x);
+    const double y = a.y + blend * (b.y - a.y);
+    const double w = from.width + blend * (to.width - from.width);
+    const double h = from.height + blend * (to.height - from.height);
+    return {x - 0.5 * w, y - 0.5 * h, w, h};
+}
+
+/// True when the shifted detection is already close enough to the current box.
+bool inside_refine_deadband(const cv::Rect2d& current, const cv::Rect2d& shifted,
+                            const FusionConfig& config) {
+    if (!(current.width > 0.0 && current.height > 0.0 && shifted.width > 0.0 &&
+          shifted.height > 0.0)) {
+        return false;
+    }
+    const cv::Point2d a = box_centre(current);
+    const cv::Point2d b = box_centre(shifted);
+    const double dx = std::abs(b.x - a.x);
+    const double dy = std::abs(b.y - a.y);
+    if (!(dx < config.refine_deadband * current.width && dy < config.refine_deadband * current.height)) {
+        return false;
+    }
+    const double width_ratio = shifted.width / current.width;
+    const double height_ratio = shifted.height / current.height;
+    const double tolerance = config.refine_size_tolerance;
+    return std::abs(width_ratio - 1.0) <= tolerance && std::abs(height_ratio - 1.0) <= tolerance;
 }
 
 }  // namespace
@@ -116,7 +177,9 @@ std::optional<Detection> parse_detection_line(const std::string& line) {
     return detection;
 }
 
-DetectionFusion::DetectionFusion(FusionConfig config) : config_(config) {}
+DetectionFusion::DetectionFusion(FusionConfig config) : config_(std::move(config)) {
+    validate_fusion_config(config_);
+}
 
 void DetectionFusion::record(long frame_id, TrackState state, const cv::Rect2d& box) {
     history_.push_back(Entry{frame_id, state, box});
@@ -140,6 +203,44 @@ const DetectionFusion::Entry* DetectionFusion::find(long frame_id) const noexcep
         }
     }
     return nullptr;
+}
+
+cv::Point2d DetectionFusion::motion_shift(long age) const {
+    if (age <= 0 || config_.motion_window < 2) {
+        return {};
+    }
+    const Entry* newest = nullptr;
+    const Entry* oldest = nullptr;
+    int seen = 0;
+    for (auto it = history_.rbegin(); it != history_.rend(); ++it) {
+        if (it->state != TrackState::Tracking) {
+            continue;
+        }
+        if (newest == nullptr) {
+            newest = &*it;
+        }
+        oldest = &*it;
+        ++seen;
+        if (seen >= config_.motion_window) {
+            break;
+        }
+    }
+    if (seen < 2 || newest == nullptr || oldest == nullptr) {
+        return {};
+    }
+    const double span = static_cast<double>(newest->frame_id - oldest->frame_id);
+    if (!(span > 0.0)) {
+        return {};
+    }
+    const cv::Point2d latest = box_centre(newest->box);
+    const cv::Point2d earliest = box_centre(oldest->box);
+    const cv::Point2d velocity{(latest.x - earliest.x) / span, (latest.y - earliest.y) / span};
+    const double speed = std::hypot(velocity.x, velocity.y);
+    if (!(speed > config_.min_motion_px)) {
+        return {};
+    }
+    const double frames = static_cast<double>(age);
+    return {velocity.x * frames, velocity.y * frames};
 }
 
 FusionDecision DetectionFusion::on_detection(const Detection& detection, long current_frame) {
@@ -180,15 +281,15 @@ FusionDecision DetectionFusion::on_detection(const Detection& detection, long cu
         backed_ = true;
         disagreements_ = 0;
         if (overlap < config_.refine_iou && age <= config_.refine_max_age && !history_.empty()) {
-            // The tracker is roughly right locally, so its motion since the detected
-            // frame is a good estimate of how far the object has moved meanwhile.
             const Entry& now = history_.back();
-            const cv::Point2d shift = (now.box.tl() + now.box.br()) * 0.5 -
-                                      (entry->box.tl() + entry->box.br()) * 0.5;
-            cv::Rect2d refined = *detection.box;
-            refined.x += shift.x;
-            refined.y += shift.y;
-            return {FusionAction::Refine, refined};
+            const cv::Point2d shift = motion_shift(age);
+            cv::Rect2d shifted = *detection.box;
+            shifted.x += shift.x;
+            shifted.y += shift.y;
+            if (inside_refine_deadband(now.box, shifted, config_)) {
+                return {};
+            }
+            return {FusionAction::Refine, blend_rect(now.box, shifted, config_.refine_blend)};
         }
         return {};
     }

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- One Euro smoothing of the drawn box and the gimbal aim point while the target is tracking or occluded. `--smooth-min-cutoff` (default 1.5 Hz), `--smooth-beta` (default 0.02), and `--no-smooth`. The filter resets on lock, release, and re-anchor, and holds its state across a refine. Telemetry CSV appends `smooth_cx,smooth_cy`.
 - Python companion `python/vtt_detect.py` for YOLO detection and optional Orbbec depth.
   The on-screen distance is the median of valid depth pixels in the central 40% of each box.
   `pyorbbecsdk2` is required only for Orbbec cameras. See `python/README.md`.
@@ -25,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Detect + track no longer re-initialises the tracker from detector jitter on a still object. Refine shifts a detection by velocity times age only above 1.5 px/frame, skips corrections inside an 8% centre deadband (and 15% size tolerance), and otherwise blends halfway from the current box to the shifted detection.
 - `unit.utils` crashed on Windows because it deleted a CSV file that was still open.
 
 ## [1.0.0] - 2026-11-04

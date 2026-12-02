@@ -116,6 +116,13 @@ VTT_TEST(cli_rejects_invalid_input) {
     CHECK(!parse_arguments({"--detect-every", "0"}).ok());
     CHECK(!parse_arguments({"--detect-every", "31"}).ok());
     CHECK(!parse_arguments({"--det-conf", "1.5"}).ok());
+    CHECK(parse_arguments({"--smooth-min-cutoff", "2.5"}).options.smooth_min_cutoff == 2.5);
+    CHECK(parse_arguments({"--smooth-beta=0"}).options.smooth_beta == 0.0);
+    CHECK(parse_arguments({"--no-smooth"}).options.smooth == false);
+    CHECK(!parse_arguments({"--smooth-min-cutoff", "0"}).ok());
+    CHECK(!parse_arguments({"--smooth-min-cutoff", "nan"}).ok());
+    CHECK(!parse_arguments({"--smooth-beta", "-0.1"}).ok());
+    CHECK(!parse_arguments({"--no-smooth=1"}).ok());
     CHECK(!parse_arguments({"--detector-listen", "0"}).ok());
     CHECK(!parse_arguments({"--auto-lock=1"}).ok());
     const ParseResult cam = parse_arguments(
@@ -177,16 +184,24 @@ VTT_TEST(ground_truth_loads_and_csv_writes) {
         track.state = TrackState::Tracking;
         track.box = cv::Rect2d(1, 2, 3, 4);
         writer.write(0, 1.5, track, GimbalState{}, cv::Rect2d(1, 2, 3, 4));
-        writer.write(1, 1.5, track, GimbalState{}, std::nullopt);
+        writer.write(1, 1.5, track, GimbalState{}, std::nullopt, cv::Point2d(9.5, 8.25));
     }
     std::ifstream in(csv_path);
     std::string header;
     std::string row;
+    std::string row2;
     std::getline(in, header);
     std::getline(in, row);
+    std::getline(in, row2);
     CHECK(header == CsvWriter::header());
+    const std::string suffix = "smooth_cx,smooth_cy";
+    CHECK(header.size() >= suffix.size() &&
+          header.compare(header.size() - suffix.size(), suffix.size(), suffix) == 0);
     CHECK(row.find("TRACKING") != std::string::npos);
     CHECK(row.find(",1.000,0.000") != std::string::npos);
+    const std::string smooth_tail = "9.500,8.250";
+    CHECK(row2.size() >= smooth_tail.size() &&
+          row2.compare(row2.size() - smooth_tail.size(), smooth_tail.size(), smooth_tail) == 0);
     in.close();  // Windows refuses to delete a file that is still open
     std::filesystem::remove(csv_path);
 }

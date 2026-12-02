@@ -37,12 +37,12 @@ std::optional<long> to_long(const std::string& text) {
 }
 
 bool takes_value(const std::string& flag) {
-    static const std::array<const char*, 26> flags{
+    static const std::array<const char*, 28> flags{
         "--input", "-i", "--camera", "--algo", "--roi", "--gt", "--csv", "--output",
         "--max-frames", "--psr-threshold", "--hfov", "--pid-kp", "--pid-ki", "--pid-kd",
         "--max-rate", "--max-accel", "--min-iou", "--max-center-error", "--click-box",
         "--detector", "--detector-listen", "--detect-every", "--det-conf",
-        "--cam-width", "--cam-height", "--cam-fps"};
+        "--cam-width", "--cam-height", "--cam-fps", "--smooth-min-cutoff", "--smooth-beta"};
     return std::any_of(flags.begin(), flags.end(), [&flag](const char* f) { return flag == f; });
 }
 
@@ -225,6 +225,18 @@ ParseResult parse_arguments(const std::vector<std::string>& args) {
                 return fail("invalid detector confidence: " + value);
             }
             o.detector_confidence = *number();
+        } else if (flag == "--no-smooth") {
+            o.smooth = false;
+        } else if (flag == "--smooth-min-cutoff") {
+            if (!number() || !std::isfinite(*number()) || *number() <= 0.0 || *number() > 1000.0) {
+                return fail("invalid smooth min cutoff: " + value + " (expected 0 < Hz <= 1000)");
+            }
+            o.smooth_min_cutoff = *number();
+        } else if (flag == "--smooth-beta") {
+            if (!number() || !std::isfinite(*number()) || *number() < 0.0 || *number() > 100.0) {
+                return fail("invalid smooth beta: " + value + " (expected 0 <= beta <= 100)");
+            }
+            o.smooth_beta = *number();
         } else {
             return fail("unknown option: " + flag);
         }
@@ -259,6 +271,9 @@ Detect + track (python/vtt_detector_server.py runs YOLO)
       --detect-every N      Send every Nth frame (default: 1, range 1..30)
       --det-conf X          Minimum detection confidence (default: 0.5)
       --auto-lock           Lock onto the detected object when nothing is locked
+      --smooth-min-cutoff HZ  One Euro minimum cutoff for the drawn box (default: 1.5)
+      --smooth-beta V       One Euro speed coefficient, 1/px (default: 0.02)
+      --no-smooth           Draw and aim with the raw tracker box
 
 Gimbal simulation
       --hfov DEG            Scene camera horizontal FOV (default: 60)

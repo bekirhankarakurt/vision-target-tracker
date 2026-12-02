@@ -29,8 +29,11 @@ public:
     /// Opens @p path for writing; throws std::runtime_error on failure.
     explicit CsvWriter(const std::string& path);
 
+    /// @param smoothed_centre  Aim point after smoothing. Appended as smooth_cx,smooth_cy.
+    ///                         An empty value leaves those two columns blank.
     void write(long frame, double latency_ms, const TrackOutput& track, const GimbalState& gimbal,
-               const std::optional<cv::Rect2d>& truth);
+               const std::optional<cv::Rect2d>& truth,
+               const std::optional<cv::Point2d>& smoothed_centre = std::nullopt);
 
     [[nodiscard]] static std::string header();
 

@@ -4,6 +4,9 @@
 #include "vtt/udp.hpp"
 
 #include <chrono>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -134,20 +137,196 @@ VTT_TEST(user_target_unknown_to_detector_is_never_overridden) {
 }
 
 VTT_TEST(small_drift_is_refined_with_motion_compensation) {
-    DetectionFusion fusion = backed_fusion();
-    // Tracker box at frame 4, then it moved +20 px in x by frame 6.
-    fusion.record(4, TrackState::Tracking, cv::Rect2d(100, 100, 50, 150));
-    fusion.record(5, TrackState::Tracking, cv::Rect2d(110, 100, 50, 150));
-    fusion.record(6, TrackState::Tracking, cv::Rect2d(120, 100, 50, 150));
-    // Detection of frame 4 says the object was 15 px further right (IoU ~0.54).
-    const FusionDecision refine = fusion.on_detection(det(4, 115, 100, 50, 150), 6);
+    DetectionFusion fusion;
+    fusion.on_target_changed(true);
+    // Constant 10 px/frame, so the windowed mean velocity is 10.
+    for (long f = 0; f <= 8; ++f) {
+        fusion.record(f, TrackState::Tracking, cv::Rect2d(100.0 + 10.0 * static_cast<double>(f), 100, 50, 150));
+    }
+    // Detection of frame 4 is 15 px to the right of the tracker (IoU ~0.54). Age is 4,
+    // shift is 10*4 = 40, then the box is blended halfway toward the tracker at frame 8.
+    const FusionDecision refine = fusion.on_detection(det(4, 155, 100, 50, 150), 8);
     CHECK(refine.action == FusionAction::Refine);
-    CHECK(refine.box.x > 134.9 && refine.box.x < 135.1);  // 115 + 20 px of tracker motion
+    CHECK_NEAR(refine.box.x, 187.5, 1e-6);
+    CHECK_NEAR(refine.box.y, 100.0, 1e-6);
+    CHECK_NEAR(refine.box.width, 50.0, 1e-6);
+    CHECK_NEAR(refine.box.height, 150.0, 1e-6);
     // A detection that already agrees closely changes nothing.
-    CHECK(fusion.on_detection(det(6, 121, 100, 50, 150), 6).action == FusionAction::None);
+    CHECK(fusion.on_detection(det(8, 181, 100, 50, 150), 8).action == FusionAction::None);
     // An old detection is not used for refining.
-    fusion.record(20, TrackState::Tracking, cv::Rect2d(120, 100, 50, 150));
-    CHECK(fusion.on_detection(det(6, 135, 100, 50, 150), 20).action == FusionAction::None);
+    fusion.record(20, TrackState::Tracking, cv::Rect2d(180, 100, 50, 150));
+    CHECK(fusion.on_detection(det(8, 195, 100, 50, 150), 20).action == FusionAction::None);
+}
+
+VTT_TEST(still_object_jitter_rarely_refines_and_stays_near_truth) {
+    const cv::Rect2d truth(100, 100, 70, 100);
+    const cv::Point2d true_centre(135, 150);
+    int refines = 0;
+    DetectionFusion jitter;
+    jitter.on_target_changed(true);
+    for (long f = 0; f < 200; ++f) {
+        const double nx = static_cast<double>(static_cast<int>((f * 3 + 1) % 5) - 2);  // [-2, 2]
+        const double ny = static_cast<double>(static_cast<int>((f * 5 + 2) % 5) - 2);
+        cv::Rect2d tracked = truth;
+        tracked.x += nx;
+        tracked.y += ny;
+        jitter.record(f, TrackState::Tracking, tracked);
+        if (f < 2) {
+            continue;
+        }
+        const double jx = static_cast<double>(static_cast<int>((f * 3 + 2) % 7) - 3);  // [-3, 3]
+        const double jy = static_cast<double>(static_cast<int>((f * 5 + 4) % 7) - 3);
+        cv::Rect2d detected = truth;
+        detected.x += jx;
+        detected.y += jy;
+        const FusionDecision decision =
+            jitter.on_detection(det(f - 2, detected.x, detected.y, detected.width, detected.height), f);
+        if (decision.action == FusionAction::Refine) {
+            ++refines;
+            const double cx = decision.box.x + 0.5 * decision.box.width;
+            const double cy = decision.box.y + 0.5 * decision.box.height;
+            CHECK_NEAR(std::hypot(cx - true_centre.x, cy - true_centre.y), 0.0, 4.0);
+        }
+    }
+    CHECK(refines <= 4);
+
+    // A mid-window spike would look like motion if the shift used only the detected
+    // frame. The window endpoints are calm, so the shift stays zero and the blend
+    // lands on the fixed box.
+    DetectionFusion spike;
+    spike.on_target_changed(true);
+    for (long f = 0; f <= 10; ++f) {
+        cv::Rect2d box = truth;
+        box.x -= 3.0;
+        if (f == 6) {
+            box.x = truth.x - 16.0;
+        }
+        spike.record(f, TrackState::Tracking, box);
+    }
+    const FusionDecision spiked = spike.on_detection(det(6, truth.x + 4.0, truth.y, truth.width, truth.height), 10);
+    CHECK(spiked.action == FusionAction::Refine);
+    const double spike_cx = spiked.box.x + 0.5 * spiked.box.width;
+    const double spike_cy = spiked.box.y + 0.5 * spiked.box.height;
+    CHECK_NEAR(std::hypot(spike_cx - true_centre.x, spike_cy - true_centre.y), 0.0, 4.0);
+}
+
+VTT_TEST(moving_object_refine_compensates_detector_delay) {
+    DetectionFusion fusion;
+    fusion.on_target_changed(true, true);
+    constexpr double w = 20.0;
+    constexpr double h = 20.0;
+    constexpr double bias = 3.5;
+    constexpr long current = 20;
+    constexpr long detected = 15;
+    for (long f = 0; f <= current; ++f) {
+        if (f == 13) {
+            fusion.record(f, TrackState::Occluded, cv::Rect2d(10000.0, 10000.0, w, h));
+            continue;
+        }
+        fusion.record(f, TrackState::Tracking,
+                      cv::Rect2d(4.0 * static_cast<double>(f) + bias, 50.0, w, h));
+    }
+    const FusionDecision decision =
+        fusion.on_detection(det(detected, 4.0 * static_cast<double>(detected), 50.0, w, h), current);
+    CHECK(decision.action == FusionAction::Refine);
+    const double cx = decision.box.x + 0.5 * decision.box.width;
+    const double cy = decision.box.y + 0.5 * decision.box.height;
+    const double true_cx = 4.0 * static_cast<double>(current) + 0.5 * w;
+    const double true_cy = 50.0 + 0.5 * h;
+    CHECK_NEAR(std::hypot(cx - true_cx, cy - true_cy), 0.0, 2.0);
+}
+
+VTT_TEST(large_centre_error_refines_with_half_blend) {
+    DetectionFusion fusion;
+    fusion.on_target_changed(true, true);
+    for (long f = 0; f <= 4; ++f) {
+        fusion.record(f, TrackState::Tracking, cv::Rect2d(0, 0, 100, 80));
+    }
+    // 20% of the width, same size: halfway from centre (50, 40) to (70, 40).
+    const FusionDecision centre = fusion.on_detection(det(4, 20, 0, 100, 80), 4);
+    CHECK(centre.action == FusionAction::Refine);
+    CHECK_NEAR(centre.box.x, 10.0, 1e-6);
+    CHECK_NEAR(centre.box.y, 0.0, 1e-6);
+    CHECK_NEAR(centre.box.width, 100.0, 1e-6);
+    CHECK_NEAR(centre.box.height, 80.0, 1e-6);
+
+    DetectionFusion sized;
+    sized.on_target_changed(true, true);
+    for (long f = 0; f <= 3; ++f) {
+        sized.record(f, TrackState::Tracking, cv::Rect2d(0, 0, 100, 80));
+    }
+    const FusionDecision both = sized.on_detection(det(3, 20, 0, 140, 100), 3);
+    CHECK(both.action == FusionAction::Refine);
+    CHECK_NEAR(both.box.x, 10.0, 1e-6);
+    CHECK_NEAR(both.box.y, 0.0, 1e-6);
+    CHECK_NEAR(both.box.width, 120.0, 1e-6);
+    CHECK_NEAR(both.box.height, 90.0, 1e-6);
+}
+
+VTT_TEST(fusion_config_rejects_out_of_range) {
+    auto rejects = [](FusionConfig config) {
+        bool threw = false;
+        try {
+            DetectionFusion fusion(config);
+            static_cast<void>(fusion);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        CHECK(threw);
+    };
+    {
+        FusionConfig config;
+        config.motion_window = 1;
+        rejects(config);
+    }
+    {
+        FusionConfig config;
+        config.motion_window = 121;
+        rejects(config);
+    }
+    {
+        FusionConfig config;
+        config.min_motion_px = -0.1;
+        rejects(config);
+    }
+    {
+        FusionConfig config;
+        config.min_motion_px = std::numeric_limits<double>::quiet_NaN();
+        rejects(config);
+    }
+    {
+        FusionConfig config;
+        config.refine_deadband = -0.01;
+        rejects(config);
+    }
+    {
+        FusionConfig config;
+        config.refine_deadband = 1.1;
+        rejects(config);
+    }
+    {
+        FusionConfig config;
+        config.refine_size_tolerance = -0.2;
+        rejects(config);
+    }
+    {
+        FusionConfig config;
+        config.refine_size_tolerance = 1.01;
+        rejects(config);
+    }
+    {
+        FusionConfig config;
+        config.refine_blend = -0.1;
+        rejects(config);
+    }
+    {
+        FusionConfig config;
+        config.refine_blend = 1.5;
+        rejects(config);
+    }
+    DetectionFusion defaults;
+    CHECK(defaults.config().motion_window == 8);
+    CHECK_NEAR(defaults.config().refine_blend, 0.5, 1e-12);
 }
 
 VTT_TEST(lost_backed_target_reanchors_at_once) {

@@ -51,6 +51,14 @@ struct FusionConfig {
     bool auto_lock = false;       ///< Lock onto the detected object when nothing is locked.
     double refine_iou = 0.75;     ///< Fresh detections overlapping less than this refine the box.
     long refine_max_age = 6;      ///< Only detections at most this many frames old refine.
+    int motion_window = 8;        ///< Tracking samples averaged for the refine shift (2..120).
+    double min_motion_px = 1.5;   ///< Speed (px/frame) below which the refine shift is zero.
+    /// Skip refine when |centre offset| is below this fraction of width and of height.
+    double refine_deadband = 0.08;
+    /// Skip refine when both side ratios are within 1 +/- this tolerance (0..1).
+    double refine_size_tolerance = 0.15;
+    /// Fraction of the way from the current box to the shifted detection (0..1).
+    double refine_blend = 0.5;
 };
 
 enum class FusionAction : std::uint8_t { None, AutoLock, Reanchor, Refine };
@@ -70,8 +78,13 @@ struct FusionDecision {
 ///   detections has drifted: re-anchor on the detection. A LOST target re-anchors at once.
 /// - With auto-lock, `confirmations` consistent detections lock an idle tracker.
 /// - Small drift: a fresh detection that still overlaps (IoU in [match_iou, refine_iou))
-///   refines the box at once. It is shifted by the tracker's own motion since the
-///   detected frame, so the correction does not lag behind a moving object.
+///   may refine the box. The detection is shifted by velocity * age, where velocity
+///   is the mean centre velocity over the last @c motion_window tracking samples.
+///   The shift is zero when that speed is at or below @c min_motion_px, or when fewer
+///   than two tracking samples are available. Refine is skipped when the shifted box
+///   already lies inside @c refine_deadband and @c refine_size_tolerance of the current
+///   tracker box. Otherwise the result is @c refine_blend of the way from the current
+///   box to the shifted detection (centre and size blended separately).
 class DetectionFusion {
 public:
     explicit DetectionFusion(FusionConfig config = {});
@@ -95,6 +108,9 @@ private:
         cv::Rect2d box;
     };
     [[nodiscard]] const Entry* find(long frame_id) const noexcept;
+    /// Shift that carries a detection from its frame to now. Zero when the target is still
+    /// or the tracking history is too short to estimate a velocity.
+    [[nodiscard]] cv::Point2d motion_shift(long age) const;
 
     FusionConfig config_;
     std::deque<Entry> history_;
