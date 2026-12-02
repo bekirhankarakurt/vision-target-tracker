@@ -14,31 +14,31 @@
 namespace vtt {
 
 struct AppOptions {
-    std::optional<std::string> input;   ///< Video file; camera when empty.
-    int camera_index = 0;
-    int cam_width = 0;                  ///< Requested capture width; 0 keeps the driver default.
-    int cam_height = 0;                 ///< Requested capture height; 0 keeps the driver default.
     double cam_fps = 0.0;               ///< Requested capture FPS; 0 keeps the driver default.
-    Algorithm algorithm = Algorithm::Kcf;
+    long max_frames = 0;                ///< 0 = unlimited.
+    double detector_confidence = 0.5;   ///< Minimum detection confidence (0..1).
+    double smooth_min_cutoff = 1.5;     ///< One Euro minimum cutoff (Hz) for the drawn box.
+    double smooth_beta = 0.02;          ///< One Euro speed coefficient (1/px).
+    std::optional<double> psr_threshold;
+    std::optional<double> min_iou;      ///< Exit non-zero if mean IoU is lower.
+    std::optional<double> max_center_error;
+    std::optional<std::string> input;   ///< Video file; camera when empty.
     std::optional<cv::Rect2d> roi;
     std::optional<std::string> ground_truth;
     std::optional<std::string> csv_path;
     std::optional<std::string> output_video;
-    bool headless = false;
-    bool disable_scale = false;
-    long max_frames = 0;                ///< 0 = unlimited.
-    std::optional<double> psr_threshold;
-    GimbalConfig gimbal{};
-    std::optional<double> min_iou;      ///< Exit non-zero if mean IoU is lower.
-    std::optional<double> max_center_error;
-    int click_box = 80;                 ///< Square side, in px, locked by a click (16..400).
     std::optional<std::string> detector;  ///< "HOST:PORT" of the detector; enables detect + track.
+    GimbalConfig gimbal{};
+    int camera_index = 0;
+    int cam_width = 0;                  ///< Requested capture width; 0 keeps the driver default.
+    int cam_height = 0;                 ///< Requested capture height; 0 keeps the driver default.
+    int click_box = 80;                 ///< Square side, in px, locked by a click (16..400).
     int detector_listen = 5602;         ///< Local UDP port for detector replies.
     int detect_every = 1;               ///< Send every Nth frame to the detector (1..30).
-    double detector_confidence = 0.5;   ///< Minimum detection confidence (0..1).
+    Algorithm algorithm = Algorithm::Kcf;
+    bool headless = false;
+    bool disable_scale = false;
     bool auto_lock = false;             ///< Lock onto detections when nothing is locked.
-    double smooth_min_cutoff = 1.5;     ///< One Euro minimum cutoff (Hz) for the drawn box.
-    double smooth_beta = 0.02;          ///< One Euro speed coefficient (1/px).
     bool smooth = true;                 ///< Smooth the drawn box and the gimbal aim point.
     bool show_help = false;
     bool show_version = false;

@@ -116,7 +116,12 @@ ParseResult parse_arguments(const std::vector<std::string>& args) {
         } else if (flag == "--cam-width" || flag == "--cam-height") {
             const auto size = to_long(value);
             if (!size || *size < 0 || *size > 8192) {
-                return fail("invalid " + flag + ": " + value + " (expected 0..8192, 0 = driver default)");
+                std::string message = "invalid ";
+                message += flag;
+                message += ": ";
+                message += value;
+                message += " (expected 0..8192, 0 = driver default)";
+                return fail(message);
             }
             int AppOptions::*field = &AppOptions::cam_height;
             if (flag == "--cam-width") {

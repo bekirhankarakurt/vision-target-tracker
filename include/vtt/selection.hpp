@@ -54,8 +54,8 @@ public:
 private:
     int click_box_px_;
     bool dragging_ = false;
-    cv::Point anchor_{};
-    cv::Point current_{};
+    cv::Point anchor_;
+    cv::Point current_;
 };
 
 }  // namespace vtt

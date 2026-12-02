@@ -44,10 +44,12 @@ VTT_TEST(drag_locks_normalised_rect) {
     CHECK(!selector.on_mouse(MouseAction::Move, 50, 80, kFrame));
     const std::optional<cv::Rect2d> band = selector.rubber_band();
     CHECK(band.has_value());
-    CHECK_NEAR(band->x, 10.0, 1e-9);
-    CHECK_NEAR(band->y, 20.0, 1e-9);
-    CHECK_NEAR(band->width, 40.0, 1e-9);
-    CHECK_NEAR(band->height, 60.0, 1e-9);
+    if (band.has_value()) {
+        CHECK_NEAR(band->x, 10.0, 1e-9);
+        CHECK_NEAR(band->y, 20.0, 1e-9);
+        CHECK_NEAR(band->width, 40.0, 1e-9);
+        CHECK_NEAR(band->height, 60.0, 1e-9);
+    }
 
     const Lock forward = expect_lock(selector.on_mouse(MouseAction::LeftUp, 50, 80, kFrame));
     CHECK_NEAR(forward.box.x, 10.0, 1e-9);
@@ -62,10 +64,12 @@ VTT_TEST(drag_locks_normalised_rect) {
     CHECK(!selector.on_mouse(MouseAction::Move, 40, 30, kFrame));
     const std::optional<cv::Rect2d> reverse_band = selector.rubber_band();
     CHECK(reverse_band.has_value());
-    CHECK_NEAR(reverse_band->x, 40.0, 1e-9);
-    CHECK_NEAR(reverse_band->y, 30.0, 1e-9);
-    CHECK_NEAR(reverse_band->width, 60.0, 1e-9);
-    CHECK_NEAR(reverse_band->height, 60.0, 1e-9);
+    if (reverse_band.has_value()) {
+        CHECK_NEAR(reverse_band->x, 40.0, 1e-9);
+        CHECK_NEAR(reverse_band->y, 30.0, 1e-9);
+        CHECK_NEAR(reverse_band->width, 60.0, 1e-9);
+        CHECK_NEAR(reverse_band->height, 60.0, 1e-9);
+    }
     const Lock reverse = expect_lock(selector.on_mouse(MouseAction::LeftUp, 40, 30, kFrame));
     CHECK_NEAR(reverse.box.x, 40.0, 1e-9);
     CHECK_NEAR(reverse.box.y, 30.0, 1e-9);
@@ -159,8 +163,10 @@ VTT_TEST(rubber_band_only_while_dragging) {
     CHECK(!selector.on_mouse(MouseAction::Move, 40, 50, kFrame));
     const std::optional<cv::Rect2d> band = selector.rubber_band();
     CHECK(band.has_value());
-    CHECK_NEAR(band->width, 28.0, 1e-9);
-    CHECK_NEAR(band->height, 38.0, 1e-9);
+    if (band.has_value()) {
+        CHECK_NEAR(band->width, 28.0, 1e-9);
+        CHECK_NEAR(band->height, 38.0, 1e-9);
+    }
     CHECK(selector.on_mouse(MouseAction::LeftUp, 40, 50, kFrame).has_value());
     CHECK(!selector.rubber_band());
     CHECK(!selector.on_mouse(MouseAction::Move, 70, 70, kFrame));

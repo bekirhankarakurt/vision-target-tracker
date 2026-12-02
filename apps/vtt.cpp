@@ -11,7 +11,6 @@
 #include "vtt/tracker.hpp"
 #include "vtt/udp.hpp"
 
-#include <opencv2/core/utility.hpp>
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -26,6 +25,7 @@
 #include <iomanip>
 #include <iostream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <variant>
 #include <vector>
@@ -45,7 +45,7 @@ constexpr long kShowDetectionFrames = 10;
 constexpr std::size_t kSendStampCap = 120;
 
 /// JPEG-encode @p frame (at most 640 px wide) behind a VTF1 header and send it.
-bool send_frame(vtt::UdpSocket& socket, const vtt::Endpoint& to, const cv::Mat& frame, long frame_id) {
+bool send_frame(const vtt::UdpSocket& socket, const vtt::Endpoint& to, const cv::Mat& frame, long frame_id) {
     cv::Mat small = frame;
     if (frame.cols > kDetectorMaxWidth) {
         const double s = static_cast<double>(kDetectorMaxWidth) / static_cast<double>(frame.cols);
@@ -78,8 +78,14 @@ double elapsed_ms(Clock::time_point start, Clock::time_point end) {
 
 struct FrameStamp {
     long frame_id = 0;
-    Clock::time_point sent{};
+    Clock::time_point sent;
 };
+
+[[nodiscard]] std::string format_fixed(const char* prefix, double value, int precision, const char* suffix) {
+    std::ostringstream out;
+    out << prefix << std::fixed << std::setprecision(precision) << value << suffix;
+    return out.str();
+}
 
 /// Round trip for a frame whose send time is still in the bounded stamp list.
 [[nodiscard]] std::optional<double> round_trip_ms(const std::deque<FrameStamp>& stamps, long frame_id,
@@ -144,6 +150,8 @@ struct MouseCallbackGuard {
     MouseCallbackGuard() = default;
     MouseCallbackGuard(const MouseCallbackGuard&) = delete;
     MouseCallbackGuard& operator=(const MouseCallbackGuard&) = delete;
+    MouseCallbackGuard(MouseCallbackGuard&&) = delete;
+    MouseCallbackGuard& operator=(MouseCallbackGuard&&) = delete;
 };
 
 // The gimbal inset is painted onto the camera frame; draw_overlay does not change
@@ -221,8 +229,10 @@ int run(const vtt::AppOptions& options) {
         return 1;
     }
     if (!options.input) {
-        std::cout << cv::format("camera %dx%d @ %.1f fps\n", frame.cols, frame.rows,
-                                capture.get(cv::CAP_PROP_FPS));
+        std::ostringstream camera;
+        camera << "camera " << frame.cols << 'x' << frame.rows << " @ " << std::fixed
+               << std::setprecision(1) << capture.get(cv::CAP_PROP_FPS) << " fps\n";
+        std::cout << camera.str();
     }
 
     std::vector<std::optional<cv::Rect2d>> truth;
@@ -405,21 +415,26 @@ int run(const vtt::AppOptions& options) {
                 const cv::Rect2d& b = *last_detection->box;
                 cv::rectangle(canvas, cv::Rect(cvRound(b.x), cvRound(b.y), cvRound(b.width), cvRound(b.height)),
                               kDetection, 1, cv::LINE_AA);
-                const std::string label = cv::format("YOLO %.2f", last_detection->confidence);
+                const std::string label = format_fixed("YOLO ", last_detection->confidence, 2, "");
                 cv::putText(canvas, label, cv::Point(cvRound(b.x), std::max(12, cvRound(b.y) - 4)),
                             cv::FONT_HERSHEY_SIMPLEX, 0.5, kDetection, 1, cv::LINE_AA);
             }
             std::string rtt_text = "rtt -- ms";
             if (last_rtt_ms) {
-                rtt_text = cv::format("rtt %.0f ms", *last_rtt_ms);
+                rtt_text = format_fixed("rtt ", *last_rtt_ms, 0, " ms");
             }
             std::string yolo_text = "yolo -- ms";
             if (last_infer_ms) {
-                yolo_text = cv::format("yolo %.0f ms", *last_infer_ms);
+                yolo_text = format_fixed("yolo ", *last_infer_ms, 0, " ms");
             }
-            const std::string status = cv::format(
-                "DET on  %.1f/s  %s  %s  refine %ld  re-anchor %ld%s", detection_rate, rtt_text.c_str(),
-                yolo_text.c_str(), refines, reanchors, fusion.detector_backed() ? "  [backed]" : "");
+            std::ostringstream status_stream;
+            status_stream << "DET on  " << std::fixed << std::setprecision(1) << detection_rate << "/s  "
+                          << rtt_text << "  " << yolo_text << "  refine " << refines << "  re-anchor "
+                          << reanchors;
+            if (fusion.detector_backed()) {
+                status_stream << "  [backed]";
+            }
+            const std::string status = status_stream.str();
             cv::putText(canvas, status, cv::Point(10, canvas.rows - 12), cv::FONT_HERSHEY_SIMPLEX, 0.55,
                         cv::Scalar(0, 0, 0), 3, cv::LINE_AA);
             cv::putText(canvas, status, cv::Point(10, canvas.rows - 12), cv::FONT_HERSHEY_SIMPLEX, 0.55,

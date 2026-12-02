@@ -165,8 +165,8 @@ VTT_TEST(still_object_jitter_rarely_refines_and_stays_near_truth) {
     DetectionFusion jitter;
     jitter.on_target_changed(true);
     for (long f = 0; f < 200; ++f) {
-        const double nx = static_cast<double>(static_cast<int>((f * 3 + 1) % 5) - 2);  // [-2, 2]
-        const double ny = static_cast<double>(static_cast<int>((f * 5 + 2) % 5) - 2);
+        const auto nx = static_cast<double>(static_cast<int>((f * 3 + 1) % 5) - 2);  // [-2, 2]
+        const auto ny = static_cast<double>(static_cast<int>((f * 5 + 2) % 5) - 2);
         cv::Rect2d tracked = truth;
         tracked.x += nx;
         tracked.y += ny;
@@ -174,8 +174,8 @@ VTT_TEST(still_object_jitter_rarely_refines_and_stays_near_truth) {
         if (f < 2) {
             continue;
         }
-        const double jx = static_cast<double>(static_cast<int>((f * 3 + 2) % 7) - 3);  // [-3, 3]
-        const double jy = static_cast<double>(static_cast<int>((f * 5 + 4) % 7) - 3);
+        const auto jx = static_cast<double>(static_cast<int>((f * 3 + 2) % 7) - 3);  // [-3, 3]
+        const auto jy = static_cast<double>(static_cast<int>((f * 5 + 4) % 7) - 3);
         cv::Rect2d detected = truth;
         detected.x += jx;
         detected.y += jy;
@@ -264,10 +264,10 @@ VTT_TEST(large_centre_error_refines_with_half_blend) {
 }
 
 VTT_TEST(fusion_config_rejects_out_of_range) {
-    auto rejects = [](FusionConfig config) {
+    auto rejects = [](const FusionConfig& config) {
         bool threw = false;
         try {
-            DetectionFusion fusion(config);
+            const DetectionFusion fusion(config);
             static_cast<void>(fusion);
         } catch (const std::invalid_argument&) {
             threw = true;
@@ -324,7 +324,7 @@ VTT_TEST(fusion_config_rejects_out_of_range) {
         config.refine_blend = 1.5;
         rejects(config);
     }
-    DetectionFusion defaults;
+    const DetectionFusion defaults;
     CHECK(defaults.config().motion_window == 8);
     CHECK_NEAR(defaults.config().refine_blend, 0.5, 1e-12);
 }
@@ -374,8 +374,8 @@ VTT_TEST(endpoint_parsing) {
 }
 
 VTT_TEST(udp_loopback_round_trip) {
-    UdpSocket listener(static_cast<std::uint16_t>(56021));
-    UdpSocket sender;
+    const UdpSocket listener(static_cast<std::uint16_t>(56021));
+    const UdpSocket sender;
     CHECK(!listener.try_receive());
     const std::string line = "NONE 9\n";
     CHECK(sender.send_to("127.0.0.1", 56021, std::vector<std::uint8_t>(line.begin(), line.end())));

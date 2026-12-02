@@ -32,12 +32,12 @@ constexpr double kMinDragPx = 8.0;
 [[nodiscard]] bool moved_less_than(cv::Point a, cv::Point b, int pixels) noexcept {
     const long long dx = static_cast<long long>(a.x) - static_cast<long long>(b.x);
     const long long dy = static_cast<long long>(a.y) - static_cast<long long>(b.y);
-    const long long limit = static_cast<long long>(pixels);
+    const auto limit = static_cast<long long>(pixels);
     return dx * dx + dy * dy < limit * limit;
 }
 
 [[nodiscard]] cv::Rect2d centred_square(cv::Point click, int side_px, cv::Size frame) noexcept {
-    double side = static_cast<double>(side_px);
+    auto side = static_cast<double>(side_px);
     side = std::min(side, static_cast<double>(frame.width));
     side = std::min(side, static_cast<double>(frame.height));
     const double max_x = static_cast<double>(frame.width) - side;

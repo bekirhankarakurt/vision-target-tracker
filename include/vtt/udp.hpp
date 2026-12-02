@@ -23,11 +23,12 @@ public:
     UdpSocket& operator=(UdpSocket&&) = delete;
 
     /// Send one datagram to an IPv4 address such as "127.0.0.1". Returns false on error.
-    bool send_to(const std::string& host, std::uint16_t port,
-                 const std::vector<std::uint8_t>& bytes) noexcept;
+    [[nodiscard]] bool send_to(const std::string& host, std::uint16_t port,
+                               const std::vector<std::uint8_t>& bytes) const noexcept;
 
     /// Next pending datagram, or empty when none is waiting.
-    [[nodiscard]] std::optional<std::vector<std::uint8_t>> try_receive(std::size_t max_bytes = 2048) noexcept;
+    [[nodiscard]] std::optional<std::vector<std::uint8_t>> try_receive(
+        std::size_t max_bytes = 2048) const noexcept;
 
 private:
     std::uintptr_t handle_;

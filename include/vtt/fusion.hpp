@@ -87,7 +87,7 @@ struct FusionDecision {
 ///   box to the shifted detection (centre and size blended separately).
 class DetectionFusion {
 public:
-    explicit DetectionFusion(FusionConfig config = {});
+    explicit DetectionFusion(const FusionConfig& config = {});
 
     /// Call once per frame after the tracker update.
     void record(long frame_id, TrackState state, const cv::Rect2d& box);

@@ -2,8 +2,10 @@
 
 #include "vtt/one_euro.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <stdexcept>
 #include <vector>
 
@@ -19,17 +21,14 @@ double expected_alpha(double cutoff_hz, double dt) {
 }
 
 double stddev(const std::vector<double>& values) {
-    double mean = 0.0;
-    for (const double value : values) {
-        mean += value;
-    }
-    mean /= static_cast<double>(values.size());
-    double variance = 0.0;
-    for (const double value : values) {
-        const double delta = value - mean;
-        variance += delta * delta;
-    }
-    variance /= static_cast<double>(values.size());
+    const double mean = std::accumulate(values.begin(), values.end(), 0.0) /
+                        static_cast<double>(values.size());
+    const double variance = std::accumulate(values.begin(), values.end(), 0.0,
+                                             [mean](double acc, double value) {
+                                                 const double delta = value - mean;
+                                                 return acc + delta * delta;
+                                             }) /
+                            static_cast<double>(values.size());
     return std::sqrt(variance);
 }
 
@@ -73,10 +72,10 @@ VTT_TEST(beta_zero_matches_first_order_lowpass) {
     constexpr double dt = 0.05;
     constexpr double cutoff = 1.25;
     const double alpha = expected_alpha(cutoff, dt);
-    const double samples[] = {0.0, 1.0, 0.5, -0.25, 0.8, 0.8};
+    const std::array<double, 6> samples{0.0, 1.0, 0.5, -0.25, 0.8, 0.8};
     OneEuroFilter filter(cutoff, 0.0, 1.0);
     double previous = 0.0;
-    for (int i = 0; i < 6; ++i) {
+    for (std::size_t i = 0; i < samples.size(); ++i) {
         const double output = filter.filter(samples[i], dt);
         const double expected = i == 0 ? samples[i] : alpha * samples[i] + (1.0 - alpha) * previous;
         CHECK_NEAR(output, expected, 1e-9);
@@ -155,7 +154,7 @@ VTT_TEST(one_euro_config_rejects_out_of_range) {
     auto rejects = [](double min_cutoff, double beta, double d_cutoff) {
         bool threw = false;
         try {
-            OneEuroFilter filter(min_cutoff, beta, d_cutoff);
+            const OneEuroFilter filter(min_cutoff, beta, d_cutoff);
             static_cast<void>(filter);
         } catch (const std::invalid_argument&) {
             threw = true;
@@ -166,7 +165,7 @@ VTT_TEST(one_euro_config_rejects_out_of_range) {
     rejects(-1.0, 0.02, 1.0);
     rejects(1.5, -0.01, 1.0);
     rejects(1.5, 0.02, 0.0);
-    OneEuroFilter ok;
+    const OneEuroFilter ok;
     CHECK_NEAR(ok.min_cutoff(), 1.5, 1e-12);
     CHECK_NEAR(ok.beta(), 0.02, 1e-12);
 }

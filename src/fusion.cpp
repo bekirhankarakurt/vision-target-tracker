@@ -2,18 +2,19 @@
 
 #include "vtt/metrics.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <istream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <utility>
 
 namespace vtt {
 namespace {
 
 constexpr std::size_t kHistoryFrames = 120;
-constexpr std::uint8_t kMagic[4] = {'V', 'T', 'F', '1'};
+constexpr std::array<std::uint8_t, 4> kMagic{'V', 'T', 'F', '1'};
 
 void put_u32(std::vector<std::uint8_t>& out, std::uint32_t v) {
     for (int shift = 0; shift < 32; shift += 8) {
@@ -50,7 +51,8 @@ bool read_optional_infer_ms(std::istream& in, std::optional<double>& infer_ms) {
         return false;
     }
     in >> std::ws;
-    if (!(in.eof() || in.peek() == std::istream::traits_type::eof())) {
+    const bool at_end = in.eof() || in.peek() == std::istream::traits_type::eof();
+    if (!at_end) {
         return false;
     }
     infer_ms = ms;
@@ -98,15 +100,18 @@ cv::Rect2d blend_rect(const cv::Rect2d& from, const cv::Rect2d& to, double blend
 /// True when the shifted detection is already close enough to the current box.
 bool inside_refine_deadband(const cv::Rect2d& current, const cv::Rect2d& shifted,
                             const FusionConfig& config) {
-    if (!(current.width > 0.0 && current.height > 0.0 && shifted.width > 0.0 &&
-          shifted.height > 0.0)) {
+    const bool positive_size = current.width > 0.0 && current.height > 0.0 && shifted.width > 0.0 &&
+                               shifted.height > 0.0;
+    if (!positive_size) {
         return false;
     }
     const cv::Point2d a = box_centre(current);
     const cv::Point2d b = box_centre(shifted);
     const double dx = std::abs(b.x - a.x);
     const double dy = std::abs(b.y - a.y);
-    if (!(dx < config.refine_deadband * current.width && dy < config.refine_deadband * current.height)) {
+    const bool within_centre = dx < config.refine_deadband * current.width &&
+                               dy < config.refine_deadband * current.height;
+    if (!within_centre) {
         return false;
     }
     const double width_ratio = shifted.width / current.width;
@@ -177,7 +182,7 @@ std::optional<Detection> parse_detection_line(const std::string& line) {
     return detection;
 }
 
-DetectionFusion::DetectionFusion(FusionConfig config) : config_(std::move(config)) {
+DetectionFusion::DetectionFusion(const FusionConfig& config) : config_(config) {
     validate_fusion_config(config_);
 }
 
@@ -197,12 +202,13 @@ void DetectionFusion::on_target_changed(bool locked, bool detector_backed) noexc
 }
 
 const DetectionFusion::Entry* DetectionFusion::find(long frame_id) const noexcept {
-    for (auto it = history_.rbegin(); it != history_.rend(); ++it) {
-        if (it->frame_id == frame_id) {
-            return &*it;
-        }
+    const auto it = std::find_if(history_.rbegin(), history_.rend(), [frame_id](const Entry& entry) {
+        return entry.frame_id == frame_id;
+    });
+    if (it == history_.rend()) {
+        return nullptr;
     }
-    return nullptr;
+    return &*it;
 }
 
 cv::Point2d DetectionFusion::motion_shift(long age) const {
@@ -228,7 +234,7 @@ cv::Point2d DetectionFusion::motion_shift(long age) const {
     if (seen < 2 || newest == nullptr || oldest == nullptr) {
         return {};
     }
-    const double span = static_cast<double>(newest->frame_id - oldest->frame_id);
+    const auto span = static_cast<double>(newest->frame_id - oldest->frame_id);
     if (!(span > 0.0)) {
         return {};
     }
@@ -239,7 +245,7 @@ cv::Point2d DetectionFusion::motion_shift(long age) const {
     if (!(speed > config_.min_motion_px)) {
         return {};
     }
-    const double frames = static_cast<double>(age);
+    const auto frames = static_cast<double>(age);
     return {velocity.x * frames, velocity.y * frames};
 }
 
