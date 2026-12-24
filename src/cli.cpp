@@ -56,7 +56,11 @@ std::optional<std::pair<double, double>> parse_percentiles(const std::string& te
     }
     const std::optional<double> low = to_double(text.substr(0, comma));
     const std::optional<double> high = to_double(text.substr(comma + 1));
-    if (!low || !high || !(*low >= 0.0 && *low < *high && *high <= 100.0)) {
+    if (!low || !high) {
+        return std::nullopt;
+    }
+    const bool ordered = *low >= 0.0 && *low < *high && *high <= 100.0;  // false for NaN
+    if (!ordered) {
         return std::nullopt;
     }
     return std::make_pair(*low, *high);
