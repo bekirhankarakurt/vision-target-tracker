@@ -120,7 +120,7 @@ VTT_TEST(normalise_stretches_a_narrow_band) {
     CHECK(gray_at(bgr, 50, 0) == 0);
     CHECK(gray_at(bgr, 50, 99) == 255);
     CHECK_NEAR(gray_at(bgr, 50, 50), 128.8, 1.0);
-    const cv::Vec3b& pixel = bgr.at<cv::Vec3b>(50, 50);
+    const auto& pixel = bgr.at<cv::Vec3b>(50, 50);
     CHECK(pixel[0] == pixel[1] && pixel[1] == pixel[2]);
 }
 
