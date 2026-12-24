@@ -120,7 +120,7 @@ VTT_TEST(normalise_stretches_a_narrow_band) {
     CHECK(gray_at(bgr, 50, 0) == 0);
     CHECK(gray_at(bgr, 50, 99) == 255);
     CHECK_NEAR(gray_at(bgr, 50, 50), 128.8, 1.0);
-    const cv::Vec3b pixel = bgr.at<cv::Vec3b>(50, 50);
+    const cv::Vec3b& pixel = bgr.at<cv::Vec3b>(50, 50);
     CHECK(pixel[0] == pixel[1] && pixel[1] == pixel[2]);
 }
 
@@ -155,8 +155,9 @@ VTT_TEST(normalise_handles_flat_and_low_contrast_frames) {
     CHECK(gray_at(bgr, 3, 3) == 255);
 
     // Two counts of difference stay two parts in min_span instead of filling 0..255.
-    cv::Mat faint(20, 20, CV_16UC1, cv::Scalar(7000));
-    faint.colRange(10, 20).setTo(cv::Scalar(7002));
+    const cv::Mat faint(20, 20, CV_16UC1, cv::Scalar(7000));
+    cv::Mat right_half = faint.colRange(10, 20);
+    right_half.setTo(cv::Scalar(7002));
     const cv::Mat gentle = vtt::normalise_thermal(faint);
     CHECK_NEAR(gray_at(gentle, 5, 15) - gray_at(gentle, 5, 5), 2.0 * 255.0 / 32.0, 1.1);
     const cv::Mat harsh = vtt::normalise_thermal(faint, ThermalConfig{0.5, 99.9, 1});

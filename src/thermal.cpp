@@ -139,10 +139,10 @@ void write_pgm16(std::ostream& out, const cv::Mat& image) {
 
 ContrastRange contrast_range(const cv::Mat& image, const ThermalConfig& config) {
     require_thermal(image);
-    // Negated so that NaN percentiles are rejected as well.
-    if (!(config.low_percentile >= 0.0 && config.low_percentile < config.high_percentile &&
-          config.high_percentile <= 100.0) ||
-        config.min_span < 1) {
+    // Tested in the positive form so that NaN percentiles are rejected as well.
+    const bool ordered = config.low_percentile >= 0.0 && config.low_percentile < config.high_percentile &&
+                         config.high_percentile <= 100.0;
+    if (!ordered || config.min_span < 1) {
         throw std::invalid_argument("thermal percentiles must satisfy 0 <= low < high <= 100, min span >= 1");
     }
     std::vector<std::size_t> histogram(static_cast<std::size_t>(kMaxSample) + 1U, 0U);
