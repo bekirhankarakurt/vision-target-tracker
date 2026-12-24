@@ -8,6 +8,7 @@
 #include "vtt/one_euro.hpp"
 #include "vtt/overlay.hpp"
 #include "vtt/selection.hpp"
+#include "vtt/thermal.hpp"
 #include "vtt/tracker.hpp"
 #include "vtt/udp.hpp"
 
@@ -194,12 +195,15 @@ void draw_rubber_band(cv::Mat& canvas, const cv::Rect2d& band) {
 
 int run(const vtt::AppOptions& options) {
     cv::VideoCapture capture;
-    if (options.input) {
+    std::optional<vtt::ThermalReader> thermal;
+    if (options.thermal && options.input) {
+        thermal.emplace(*options.input, options.thermal_config);
+    } else if (options.input) {
         capture.open(*options.input);
     } else {
         capture.open(options.camera_index);
     }
-    if (!capture.isOpened()) {
+    if (!thermal && !capture.isOpened()) {
         std::cerr << "error: cannot open " << (options.input ? *options.input : "camera") << '\n';
         return 1;
     }
@@ -220,7 +224,7 @@ int run(const vtt::AppOptions& options) {
     vtt::LatencyStats capture_ms;
     const auto read_frame = [&]() {
         const Clock::time_point started = Clock::now();
-        const bool got = capture.read(frame);
+        const bool got = thermal ? thermal->read(frame) : capture.read(frame);
         capture_ms.add(elapsed_ms(started, Clock::now()));
         return got && !frame.empty();
     };
