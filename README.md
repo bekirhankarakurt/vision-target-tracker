@@ -147,6 +147,8 @@ vtt [options]
       --cam-width N         Capture width (0 = default)        --cam-height N    Capture height (0 = default)
       --cam-fps X           Capture frame rate                 --max-frames N    Stop after N frames
       --algo mosse|kcf      Correlation filter (kcf)           --roi x,y,w,h     Initial box (omit in the GUI to pick live)
+      --thermal             Input is 16-bit PGM frames         --thermal-min-span N  Min counts stretched (32)
+      --thermal-percentiles LO,HI  Counts mapped to black/white (0.5,99.9)
       --click-box N         Click-lock square side (80 px)     --no-scale        Disable scale estimation
       --psr-threshold X     Override tracking PSR gate
       --detector HOST:PORT  YOLO detect + track (UDP)          --detector-listen N   Reply port (5602)
@@ -209,12 +211,33 @@ The stream keeps running. Drag a box around the object, or click it to lock a 96
 ./build/vtt --input synthetic.avi --gt synthetic_gt.csv --headless --hfov 40 --pid-kp 6 --pid-ki 8 --pid-kd 0.05 --max-rate 60 --max-accel 200 --csv gimbal.csv
 ```
 
+**16-bit thermal input** (generated here as a synthetic sequence):
+
+```bash
+./build/vtt_synth --thermal --frames 100 --out thermal.pgm --gt thermal_gt.csv
+./build/vtt --thermal --input thermal.pgm --gt thermal_gt.csv --headless
+```
+
+See [Thermal input](#thermal-16-bit-input).
+
 **Harder occlusion** (35 frames fully hidden while the target moves and shrinks → LOST, then reacquired; mean IoU ≈ 0.80):
 
 ```bash
 ./build/vtt_synth --out long_occlusion.avi --gt long_occlusion_gt.csv --occlusion-hold 35
 ./build/vtt --input long_occlusion.avi --gt long_occlusion_gt.csv --headless --csv long.csv
 ```
+
+## Thermal (16-bit) input
+
+`--thermal` reads `--input` as one or more binary PGM (`P5`) images stored back to back, with maxval 256..65535, samples most significant byte first and sides up to 8192 px. All frames must have the same size. Each frame is stretched to 8 bits and then follows the normal path (tracker, overlay, detector, gimbal). Without `--thermal`, 8-bit input is handled as before.
+
+- **Contrast:** counts at the 0.5 and 99.9 percentiles of the frame map to black and white, and values outside are clipped, so a few hot or dead pixels do not compress the scene. A small, very hot target that covers less than 0.1 % of the frame is clipped too; raise the upper value with `--thermal-percentiles LO,HI` to keep its detail.
+- **Flat frames:** a range under `--thermal-min-span` counts (default 32) is widened around its middle, so sensor noise is not blown up to full contrast. A uniform frame becomes mid-gray.
+- **Bad data:** a malformed header, an 8-bit PGM, truncated pixels, a sample above maxval or a change of size stops the run with an error naming the file and frame.
+
+PGM carries no frame rate, so the gimbal simulation and `--output` use 30 fps. The range is computed per frame with no temporal smoothing, and there is no non-uniformity correction, bad-pixel replacement or temperature conversion.
+
+**Tested with synthetic data only.** The test frames come from `vtt_synth --thermal`, which maps the gray scene to a narrow band of counts and adds stuck pixels; it is not a radiometric model. No real IR sensor or recording has been used.
 
 ## Architecture
 
@@ -313,7 +336,8 @@ ctest --test-dir build --output-on-failure
 | `unit.tracking` | Full pipeline on synthetic video: IoU > 0.65, centre error < 8 px, OCCLUDED during occlusion, LOST → reacquire |
 | `unit.utils` | Metrics, CLI parsing, CSV I/O, overlay rendering |
 | `unit.selection` | Drag, click, edge clamp, release, and the rubber band |
-| `integration.*` | `vtt_synth` → `vtt --headless --gt --min-iou 0.65 --max-center-error 8` for both algorithms, overlay video |
+| `unit.thermal` | 16-bit PGM decoding and malformed input, percentile stretch with hot/dead pixels, flat and tiny frames (synthetic data) |
+| `integration.*` | `vtt_synth` → `vtt --headless --gt --min-iou 0.65 --max-center-error 8` for both algorithms, overlay video, synthetic 16-bit thermal sequence |
 
 CI additionally runs the suite under ASan/UBSan, clang-tidy (`.clang-tidy`, warnings as errors), cppcheck and CodeQL, and publishes coverage to GitHub Pages.
 
@@ -347,6 +371,7 @@ CI additionally runs the suite under ASan/UBSan, clang-tidy (`.clang-tidy`, warn
 │   ├── kalman.hpp           # constant-velocity Kalman filter
 │   ├── pid.hpp gimbal.hpp   # control loop and 2-axis gimbal model
 │   ├── synthetic.hpp        # deterministic test scene
+│   ├── thermal.hpp          # 16-bit PGM input and contrast normalisation
 │   ├── selection.hpp        # live drag / click / release gestures
 │   └── overlay.hpp csv.hpp cli.hpp metrics.hpp types.hpp
 ├── src/                     # implementations
@@ -371,7 +396,7 @@ CI additionally runs the suite under ASan/UBSan, clang-tidy (`.clang-tidy`, warn
 - [ ] Mask-centroid aiming
 - [ ] Closed-loop gimbal: crop the scene by the boresight so control affects the image
 - [ ] Interacting Multiple Model (CV + CA) filter for manoeuvring targets
-- [ ] Thermal (16-bit) input path and contrast normalisation for IR sensors
+- [x] Thermal (16-bit) input path and contrast normalisation for IR sensors (synthetic data only)
 - [ ] Serial / UDP output of gimbal commands (e.g. MAVLink `GIMBAL_MANAGER_SET_ATTITUDE`)
 - [ ] Multi-threaded capture / tracking pipeline and ARM (Jetson, Raspberry Pi) benchmarks
 
