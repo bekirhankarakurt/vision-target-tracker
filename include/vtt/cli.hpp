@@ -3,6 +3,7 @@
 #pragma once
 
 #include "vtt/gimbal.hpp"
+#include "vtt/thermal.hpp"
 #include "vtt/types.hpp"
 
 #include <opencv2/core.hpp>
@@ -29,6 +30,7 @@ struct AppOptions {
     std::optional<std::string> output_video;
     std::optional<std::string> detector;  ///< "HOST:PORT" of the detector; enables detect + track.
     GimbalConfig gimbal{};
+    ThermalConfig thermal_config{};     ///< Contrast stretch used with --thermal.
     int camera_index = 0;
     int cam_width = 0;                  ///< Requested capture width; 0 keeps the driver default.
     int cam_height = 0;                 ///< Requested capture height; 0 keeps the driver default.
@@ -36,6 +38,7 @@ struct AppOptions {
     int detector_listen = 5602;         ///< Local UDP port for detector replies.
     int detect_every = 1;               ///< Send every Nth frame to the detector (1..30).
     Algorithm algorithm = Algorithm::Kcf;
+    bool thermal = false;               ///< Input is a 16-bit PGM sequence, not a video.
     bool headless = false;
     bool disable_scale = false;
     bool auto_lock = false;             ///< Lock onto detections when nothing is locked.

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <sstream>
+#include <utility>
 
 namespace vtt {
 
@@ -37,13 +38,28 @@ std::optional<long> to_long(const std::string& text) {
 }
 
 bool takes_value(const std::string& flag) {
-    static const std::array<const char*, 28> flags{
+    static const std::array<const char*, 30> flags{
         "--input", "-i", "--camera", "--algo", "--roi", "--gt", "--csv", "--output",
         "--max-frames", "--psr-threshold", "--hfov", "--pid-kp", "--pid-ki", "--pid-kd",
         "--max-rate", "--max-accel", "--min-iou", "--max-center-error", "--click-box",
         "--detector", "--detector-listen", "--detect-every", "--det-conf",
-        "--cam-width", "--cam-height", "--cam-fps", "--smooth-min-cutoff", "--smooth-beta"};
+        "--cam-width", "--cam-height", "--cam-fps", "--smooth-min-cutoff", "--smooth-beta",
+        "--thermal-percentiles", "--thermal-min-span"};
     return std::any_of(flags.begin(), flags.end(), [&flag](const char* f) { return flag == f; });
+}
+
+/// Parse "LO,HI" with 0 <= LO < HI <= 100.
+std::optional<std::pair<double, double>> parse_percentiles(const std::string& text) {
+    const std::size_t comma = text.find(',');
+    if (comma == std::string::npos) {
+        return std::nullopt;
+    }
+    const std::optional<double> low = to_double(text.substr(0, comma));
+    const std::optional<double> high = to_double(text.substr(comma + 1));
+    if (!low || !high || !(*low >= 0.0 && *low < *high && *high <= 100.0)) {
+        return std::nullopt;
+    }
+    return std::make_pair(*low, *high);
 }
 
 }  // namespace
@@ -72,6 +88,7 @@ std::optional<cv::Rect2d> parse_rect(const std::string& text) {
 ParseResult parse_arguments(const std::vector<std::string>& args) {
     ParseResult result;
     AppOptions& o = result.options;
+    bool thermal_tuning = false;
     auto fail = [&result](const std::string& message) {
         result.error = message;
         return result;
@@ -107,6 +124,23 @@ ParseResult parse_arguments(const std::vector<std::string>& args) {
             o.disable_scale = true;
         } else if (flag == "--input" || flag == "-i") {
             o.input = value;
+        } else if (flag == "--thermal") {
+            o.thermal = true;
+        } else if (flag == "--thermal-percentiles") {
+            const auto percentiles = parse_percentiles(value);
+            if (!percentiles) {
+                return fail("invalid thermal percentiles: " + value + " (expected LO,HI with 0 <= LO < HI <= 100)");
+            }
+            o.thermal_config.low_percentile = percentiles->first;
+            o.thermal_config.high_percentile = percentiles->second;
+            thermal_tuning = true;
+        } else if (flag == "--thermal-min-span") {
+            const auto span = to_long(value);
+            if (!span || *span < 1 || *span > 65535) {
+                return fail("invalid thermal min span: " + value + " (expected 1..65535)");
+            }
+            o.thermal_config.min_span = static_cast<int>(*span);
+            thermal_tuning = true;
         } else if (flag == "--camera") {
             const auto index = to_long(value);
             if (!index || *index < 0) {
@@ -246,6 +280,12 @@ ParseResult parse_arguments(const std::vector<std::string>& args) {
             return fail("unknown option: " + flag);
         }
     }
+    if (o.thermal && !o.input) {
+        return fail("--thermal requires --input with a 16-bit PGM file");
+    }
+    if (thermal_tuning && !o.thermal) {
+        return fail("--thermal-percentiles and --thermal-min-span require --thermal");
+    }
     if (o.headless && !o.roi && !o.ground_truth) {
         return fail("--headless requires --roi or --gt to initialise the target");
     }
@@ -262,6 +302,9 @@ Input
       --cam-height N        Requested capture height (0 = driver default, max 8192)
       --cam-fps X           Requested capture frame rate (max 1000)
       --max-frames N        Stop after N frames (0 = all)
+      --thermal             --input is a file of concatenated 16-bit binary PGM frames
+      --thermal-percentiles LO,HI  Percentiles mapped to black and white (default: 0.5,99.9)
+      --thermal-min-span N  Smallest count range stretched to 0..255 (default: 32)
 
 Tracker
       --algo mosse|kcf      Correlation filter (default: kcf)

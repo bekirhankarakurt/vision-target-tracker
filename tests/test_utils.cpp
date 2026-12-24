@@ -85,6 +85,28 @@ VTT_TEST(cli_parses_full_command_line) {
     CHECK(o.min_iou && *o.min_iou == 0.6);
 }
 
+VTT_TEST(cli_thermal_options) {
+    const AppOptions defaults = parse_arguments({"--input", "video.avi"}).options;
+    CHECK(!defaults.thermal);
+    CHECK(defaults.thermal_config.min_span == 32);
+    const ParseResult r = parse_arguments({"--thermal", "--input", "ir.pgm", "--thermal-percentiles", "1,99.5",
+                                           "--thermal-min-span=64"});
+    CHECK(r.ok());
+    CHECK(r.options.thermal);
+    CHECK_NEAR(r.options.thermal_config.low_percentile, 1.0, 1e-12);
+    CHECK_NEAR(r.options.thermal_config.high_percentile, 99.5, 1e-12);
+    CHECK(r.options.thermal_config.min_span == 64);
+    CHECK(!parse_arguments({"--thermal"}).ok());
+    CHECK(!parse_arguments({"--thermal=1", "--input", "ir.pgm"}).ok());
+    CHECK(!parse_arguments({"--input", "ir.pgm", "--thermal-min-span", "64"}).ok());
+    for (const char* bad : {"", "1", "1,", ",99", "99,1", "5,5", "-1,99", "1,101", "nan,99", "1,nan", "1,99,2"}) {
+        CHECK(!parse_arguments({"--thermal", "--input", "ir.pgm", "--thermal-percentiles", bad}).ok());
+    }
+    for (const char* bad : {"0", "-5", "65536", "x", ""}) {
+        CHECK(!parse_arguments({"--thermal", "--input", "ir.pgm", "--thermal-min-span", bad}).ok());
+    }
+}
+
 VTT_TEST(cli_rejects_invalid_input) {
     CHECK(!parse_arguments({"--algo", "csrt"}).ok());
     CHECK(!parse_arguments({"--roi", "1,2,3"}).ok());
