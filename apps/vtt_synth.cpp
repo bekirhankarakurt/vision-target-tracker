@@ -1,9 +1,12 @@
 // vtt_synth: render the deterministic synthetic test sequence and its ground truth.
 
 #include "vtt/synthetic.hpp"
+#include "vtt/thermal.hpp"
 
+#include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <fstream>
@@ -25,6 +28,8 @@ constexpr const char* kUsage = R"(Usage: vtt_synth --out VIDEO.avi [--gt GT.csv]
   --occlusion-start N     First occluded frame (default 120)
   --occlusion-hold N      Frames of full occlusion (default 10)
   --noise X               Sensor noise std-dev in gray levels (default 4)
+  --thermal               Write --out as 16-bit binary PGM frames with simulated hot
+                          and dead pixels instead of a video (--fps is not stored)
 )";
 
 std::optional<long> to_long(const std::string& s) {
@@ -37,6 +42,19 @@ std::optional<double> to_double(const std::string& s) {
     char* end = nullptr;
     const double v = std::strtod(s.c_str(), &end);
     return (!s.empty() && end != nullptr && *end == '\0') ? std::optional<double>(v) : std::nullopt;
+}
+
+/// Gray scene as raw counts in a narrow band, with stuck pixels. Not a radiometric model.
+cv::Mat to_thermal(const cv::Mat& bgr) {
+    cv::Mat gray;
+    cv::cvtColor(bgr, gray, cv::COLOR_BGR2GRAY);
+    cv::Mat counts;
+    gray.convertTo(counts, CV_16U, 4.0, 7000.0);
+    for (int i = 1; i <= 4; ++i) {
+        counts.at<std::uint16_t>(counts.rows * i / 5, counts.cols * i / 5) = 65535;
+        counts.at<std::uint16_t>(counts.rows * i / 5, counts.cols * (5 - i) / 5) = 0;
+    }
+    return counts;
 }
 
 int fail(const std::string& message) {
@@ -52,11 +70,16 @@ int main(int argc, char** argv) {
         vtt::SyntheticConfig config;
         std::string video_path;
         std::string gt_path;
+        bool thermal = false;
         for (std::size_t i = 0; i < args.size(); ++i) {
             const std::string& flag = args[i];
             if (flag == "-h" || flag == "--help") {
                 std::cout << kUsage;
                 return 0;
+            }
+            if (flag == "--thermal") {
+                thermal = true;
+                continue;
             }
             if (i + 1 >= args.size()) {
                 return fail("missing value for " + flag);
@@ -97,12 +120,21 @@ int main(int argc, char** argv) {
         }
 
         const vtt::SyntheticScene scene(config);
-        cv::VideoWriter writer(video_path, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), config.fps,
-                               config.frame_size);
-        if (!writer.isOpened()) {
-            return fail("cannot open video writer for " + video_path);
+        cv::VideoWriter writer;
+        std::ofstream thermal_out;
+        if (thermal) {
+            thermal_out.open(video_path, std::ios::binary);
+            if (!thermal_out) {
+                return fail("cannot open " + video_path);
+            }
+        } else {
+            writer.open(video_path, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), config.fps,
+                        config.frame_size);
+            if (!writer.isOpened()) {
+                return fail("cannot open video writer for " + video_path);
+            }
+            writer.set(cv::VIDEOWRITER_PROP_QUALITY, 95.0);
         }
-        writer.set(cv::VIDEOWRITER_PROP_QUALITY, 95.0);
         std::ofstream gt;
         if (!gt_path.empty()) {
             gt.open(gt_path);
@@ -114,12 +146,21 @@ int main(int argc, char** argv) {
             gt << "frame,x,y,w,h,visibility\n";
         }
         for (int f = 0; f < config.num_frames; ++f) {
-            writer.write(scene.render(f));
+            const cv::Mat image = scene.render(f);
+            if (thermal) {
+                vtt::write_pgm16(thermal_out, to_thermal(image));
+            } else {
+                writer.write(image);
+            }
             if (gt.is_open()) {
                 const vtt::GroundTruth truth = scene.ground_truth(f);
                 gt << f << ',' << truth.box.x << ',' << truth.box.y << ',' << truth.box.width << ','
                    << truth.box.height << ',' << truth.visibility << '\n';
             }
+        }
+        if (thermal && !thermal_out.flush()) {
+            std::cerr << "error: cannot write " << video_path << '\n';
+            return 1;
         }
         const cv::Rect2d first = scene.ground_truth(0).box;
         std::cout << "wrote " << config.num_frames << " frames to " << video_path
