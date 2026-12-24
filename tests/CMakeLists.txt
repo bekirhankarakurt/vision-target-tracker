@@ -30,6 +30,21 @@ if(VTT_BUILD_APPS)
                    --output ${CMAKE_CURRENT_BINARY_DIR}/overlay.avi)
   set_tests_properties(integration.overlay_video PROPERTIES FIXTURES_REQUIRED synthetic_video)
 
+  set(THERMAL_PGM ${CMAKE_CURRENT_BINARY_DIR}/thermal.pgm)
+  set(THERMAL_GT ${CMAKE_CURRENT_BINARY_DIR}/thermal_gt.csv)
+  add_test(NAME integration.generate_thermal
+           COMMAND vtt_synth --thermal --frames 100 --out ${THERMAL_PGM} --gt ${THERMAL_GT})
+  set_tests_properties(integration.generate_thermal PROPERTIES FIXTURES_SETUP thermal_sequence)
+  add_test(NAME integration.thermal
+           COMMAND vtt --thermal --input ${THERMAL_PGM} --gt ${THERMAL_GT} --headless
+                   --min-iou 0.65 --max-center-error 8)
+  set_tests_properties(integration.thermal PROPERTIES FIXTURES_REQUIRED thermal_sequence TIMEOUT 300)
+  add_test(NAME cli.rejects_non_pgm_thermal
+           COMMAND vtt --thermal --input ${THERMAL_GT} --headless --roi 1,1,10,10)
+  set_tests_properties(cli.rejects_non_pgm_thermal PROPERTIES
+                       FIXTURES_REQUIRED thermal_sequence
+                       PASS_REGULAR_EXPRESSION "frame 0: not a binary PGM")
+
   add_test(NAME cli.help COMMAND vtt --help)
   add_test(NAME cli.version COMMAND vtt --version)
   add_test(NAME cli.rejects_bad_option COMMAND vtt --bogus)
