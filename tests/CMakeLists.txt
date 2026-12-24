@@ -1,4 +1,4 @@
-set(VTT_UNIT_TESTS spectral filters scale kalman control tracking utils selection fusion one_euro)
+set(VTT_UNIT_TESTS spectral filters scale kalman control tracking utils selection fusion one_euro thermal)
 
 foreach(name IN LISTS VTT_UNIT_TESTS)
   add_executable(test_${name} test_${name}.cpp)

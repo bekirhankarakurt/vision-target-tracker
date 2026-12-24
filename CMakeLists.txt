@@ -45,7 +45,8 @@ add_library(vtt_core STATIC
   src/selection.cpp
   src/fusion.cpp
   src/one_euro.cpp
-  src/udp.cpp)
+  src/udp.cpp
+  src/thermal.cpp)
 target_include_directories(vtt_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_include_directories(vtt_core SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(vtt_core PUBLIC opencv_core opencv_imgproc)
