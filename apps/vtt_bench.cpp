@@ -236,8 +236,9 @@ SequenceScore evaluate_sequence(const vtt::DatasetSequence& sequence, vtt::Algor
         if (i < *first_annotated) {
             continue;
         }
+        const std::optional<cv::Rect2d>& truth = sequence.ground_truth[i];
         if (i == *first_annotated) {
-            const cv::Rect2d& init_box = *sequence.ground_truth[i];
+            const cv::Rect2d init_box = truth.value_or(cv::Rect2d{});
             tracker.init(frame, init_box);
             boxes[i] = init_box;
             stats.add(init_box, init_box);
@@ -248,8 +249,8 @@ SequenceScore evaluate_sequence(const vtt::DatasetSequence& sequence, vtt::Algor
         update_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
         ++updates;
         boxes[i] = track.box;
-        if (sequence.ground_truth[i]) {
-            stats.add(track.box, *sequence.ground_truth[i]);
+        if (truth) {
+            stats.add(track.box, *truth);
         }
     }
 
@@ -340,7 +341,7 @@ std::vector<vtt::DatasetSequence> select_sequences(std::vector<vtt::DatasetSeque
 
 int run(const BenchOptions& options) {
     const std::vector<vtt::DatasetSequence> sequences =
-        select_sequences(vtt::discover_sequences(*options.dataset), options.sequences);
+        select_sequences(vtt::discover_sequences(options.dataset.value_or("")), options.sequences);
     if (sequences.empty()) {
         std::cerr << "error: no sequences found\n";
         return kExitError;
