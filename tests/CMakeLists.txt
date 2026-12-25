@@ -1,4 +1,4 @@
-set(VTT_UNIT_TESTS spectral filters scale kalman control tracking utils selection fusion one_euro thermal)
+set(VTT_UNIT_TESTS spectral filters scale kalman control tracking utils selection fusion one_euro thermal dataset)
 
 foreach(name IN LISTS VTT_UNIT_TESTS)
   add_executable(test_${name} test_${name}.cpp)
@@ -7,6 +7,8 @@ foreach(name IN LISTS VTT_UNIT_TESTS)
   add_test(NAME unit.${name} COMMAND test_${name})
   set_tests_properties(unit.${name} PROPERTIES TIMEOUT 300)
 endforeach()
+
+target_compile_definitions(test_dataset PRIVATE "VTT_TEST_DIR=\"${CMAKE_CURRENT_BINARY_DIR}\"")
 
 if(VTT_BUILD_APPS)
   set(SYNTH_VIDEO ${CMAKE_CURRENT_BINARY_DIR}/synthetic.avi)
@@ -52,6 +54,28 @@ if(VTT_BUILD_APPS)
   add_test(NAME cli.rejects_missing_input COMMAND vtt --input does_not_exist.avi --headless --roi 1,1,10,10)
   set_tests_properties(cli.rejects_missing_input PROPERTIES WILL_FAIL TRUE)
   add_test(NAME cli.synth_help COMMAND vtt_synth --help)
+  add_test(NAME cli.bench_help COMMAND vtt_bench --help)
+  add_test(NAME cli.bench_version COMMAND vtt_bench --version)
+
+  set(BENCH_SEQ ${CMAKE_CURRENT_BINARY_DIR}/otb_synth)
+  add_test(NAME integration.generate_otb
+           COMMAND vtt_synth --frames-dir ${BENCH_SEQ} --frames 80)
+  set_tests_properties(integration.generate_otb PROPERTIES FIXTURES_SETUP otb_sequence)
+  add_test(NAME integration.bench
+           COMMAND vtt_bench --dataset ${BENCH_SEQ} --algo both
+                   --csv ${CMAKE_CURRENT_BINARY_DIR}/bench.csv
+                   --results ${CMAKE_CURRENT_BINARY_DIR}/bench_results
+                   --min-auc 0.90 --min-precision 0.95)
+  set_tests_properties(integration.bench PROPERTIES FIXTURES_REQUIRED otb_sequence TIMEOUT 300)
+
+  set(EMPTY_DATASET ${CMAKE_CURRENT_BINARY_DIR}/empty_dataset)
+  add_test(NAME integration.bench_empty_setup
+           COMMAND ${CMAKE_COMMAND} -E make_directory ${EMPTY_DATASET})
+  set_tests_properties(integration.bench_empty_setup PROPERTIES FIXTURES_SETUP empty_dataset)
+  add_test(NAME integration.bench_empty
+           COMMAND vtt_bench --dataset ${EMPTY_DATASET})
+  set_tests_properties(integration.bench_empty PROPERTIES
+                       FIXTURES_REQUIRED empty_dataset WILL_FAIL TRUE)
 endif()
 
 if(VTT_ENABLE_SANITIZERS)
