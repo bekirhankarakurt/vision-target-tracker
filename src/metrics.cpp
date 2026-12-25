@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <numeric>
 
 namespace vtt {
 
@@ -20,6 +22,47 @@ double center_error(const cv::Rect2d& a, const cv::Rect2d& b) noexcept {
     const double dx = (a.x + 0.5 * a.width) - (b.x + 0.5 * b.width);
     const double dy = (a.y + 0.5 * a.height) - (b.y + 0.5 * b.height);
     return std::hypot(dx, dy);
+}
+
+void OnePassStats::add(const cv::Rect2d& estimate, const cv::Rect2d& truth) {
+    const double overlap = iou(estimate, truth);
+    const double error = center_error(estimate, truth);
+    const double dx = (estimate.x + 0.5 * estimate.width) - (truth.x + 0.5 * truth.width);
+    const double dy = (estimate.y + 0.5 * estimate.height) - (truth.y + 0.5 * truth.height);
+    const double ndx = truth.width > 0.0 ? dx / truth.width : dx;
+    const double ndy = truth.height > 0.0 ? dy / truth.height : dy;
+    ++count_;
+    iou_sum_ += overlap;
+    precise_ += error <= kPrecisionPx ? 1U : 0U;
+    normalised_precise_ += std::hypot(ndx, ndy) <= 0.2 ? 1U : 0U;
+    for (int i = 0; i < kThresholds; ++i) {
+        const double threshold = static_cast<double>(i) / 20.0;
+        successes_[i] += overlap > threshold ? 1U : 0U;
+    }
+}
+
+double OnePassStats::auc() const noexcept {
+    if (count_ == 0) {
+        return 0.0;
+    }
+    const auto n = static_cast<double>(count_);
+    const double sum = std::accumulate(std::begin(successes_), std::end(successes_), 0.0,
+                                       [n](double acc, std::size_t hits) {
+                                           return acc + static_cast<double>(hits) / n;
+                                       });
+    return sum / static_cast<double>(kThresholds);
+}
+
+double OnePassStats::precision_20px() const noexcept {
+    return count_ > 0 ? static_cast<double>(precise_) / static_cast<double>(count_) : 0.0;
+}
+
+double OnePassStats::normalised_precision() const noexcept {
+    return count_ > 0 ? static_cast<double>(normalised_precise_) / static_cast<double>(count_) : 0.0;
+}
+
+double OnePassStats::mean_iou() const noexcept {
+    return count_ > 0 ? iou_sum_ / static_cast<double>(count_) : 0.0;
 }
 
 void AccuracyStats::add(const cv::Rect2d& estimate, const cv::Rect2d& truth) {

@@ -123,7 +123,7 @@ detector rtt ms  mean …  p50 …  p95 …, replies N, refines N, re-anchors N
 |---|---|---|
 | C++ compiler | GCC ≥ 9 or Clang ≥ 10 | C++17; CI uses GCC 13 and Clang 18 |
 | CMake | ≥ 3.16 | |
-| OpenCV | 4.x | `core`, `imgproc`, `videoio`, `highgui` only (Ubuntu: `libopencv-dev`) |
+| OpenCV | 4.x | `core`, `imgproc`, `imgcodecs`, `videoio`, `highgui` (Ubuntu: `libopencv-dev`) |
 | OS | Linux x86-64 | Tested on Ubuntu 24.04; the code is portable C++ |
 | ffmpeg | optional | Only for `scripts/make_demo.sh` |
 
@@ -132,7 +132,7 @@ detector rtt ms  mean …  p50 …  p95 …, replies N, refines N, re-anchors N
 | Option | Default | Effect |
 |---|---|---|
 | `CMAKE_BUILD_TYPE` | `Release` | `Debug` for sanitizers/coverage |
-| `VTT_BUILD_APPS` | `ON` | Build `vtt` and `vtt_synth` |
+| `VTT_BUILD_APPS` | `ON` | Build `vtt`, `vtt_synth` and `vtt_bench` |
 | `VTT_BUILD_TESTS` | `ON` | Build unit/integration tests (CTest) |
 | `VTT_WARNINGS_AS_ERRORS` | `OFF` | Add `-Werror` (on in CI) |
 | `VTT_ENABLE_SANITIZERS` | `OFF` | AddressSanitizer + UndefinedBehaviorSanitizer |
@@ -226,6 +226,30 @@ See [Thermal input](#thermal-16-bit-input).
 ./build/vtt_synth --out long_occlusion.avi --gt long_occlusion_gt.csv --occlusion-hold 35
 ./build/vtt --input long_occlusion.avi --gt long_occlusion_gt.csv --headless --csv long.csv
 ```
+
+## Benchmarking on OTB / VOT / GOT-10k sequences
+
+`vtt_bench` runs the tracker on sequences stored in the usual public layouts and reports one-pass OTB metrics. No dataset is downloaded or bundled; point `--dataset` at a directory you already have.
+
+**Layout.** A sequence directory contains `groundtruth_rect.txt` (OTB) or `groundtruth.txt` (VOT / GOT-10k). Multi-target OTB files `groundtruth_rect.1.txt`, `groundtruth_rect.2.txt`, … are each evaluated as their own sequence (`Name.1`, `Name.2`). Images (`.jpg`, `.jpeg`, `.png`, `.bmp`, any case) are read from `<seq>/img`, otherwise `<seq>/color`, otherwise `<seq>` itself, in natural file-name order (`2.jpg` before `10.jpg`). The root given to `--dataset` may be one sequence or a folder of sequences. Ground-truth lines hold `x,y,w,h` or an 8-value polygon (reduced to its axis-aligned box). Values may be separated by commas, tabs or spaces. `NaN` lines and boxes with width or height ≤ 0 stay in the list as unannotated frames. OTB `groundtruth_rect.txt` coordinates are 1-based and are converted to 0-based on load; `groundtruth.txt` is used as written. If `frames.txt` is present it holds the 1-based `first,last` annotated image range. Otherwise annotation starts at the first image, except the OTB `David` sequence when it has more images than annotation lines: those annotations start at image 300.
+
+**Protocol.** The tracker is initialised on the first annotated frame with the ground-truth box and then runs once through the remaining frames with no re-initialisation. This is the OTB one-pass protocol, not the VOT reset protocol. VOT polygons are scored as axis-aligned boxes.
+
+**Metrics** (unannotated frames are skipped; overall figures are the unweighted mean over sequences):
+
+- **Success / AUC:** Success(*t*) is the fraction of annotated frames with IoU > *t* for *t* = 0, 0.05, …, 1.0. AUC is the mean of those 21 values.
+- **Precision:** fraction of annotated frames whose centre error is ≤ 20 px.
+- **Normalised precision:** same test after dividing the centre offset in *x* by the truth width and in *y* by the truth height, at threshold 0.2.
+- **Mean IoU:** average overlap on annotated frames.
+- **FPS:** `Tracker::update` time only.
+
+```bash
+./build/vtt_synth --frames-dir synth_otb --frames 80
+./build/vtt_bench --dataset synth_otb --algo both --csv bench.csv --results bench_results
+./build/vtt_bench --dataset /path/to/OTB --algo kcf --sequence David
+```
+
+`--results DIR` writes `DIR/<algo>/<sequence>.txt` with one `x,y,w,h` line per evaluated frame, in the same coordinate base as that sequence's ground truth. `--min-auc` and `--min-precision` make the process exit with code 2 when the overall value is below the threshold.
 
 ## Thermal (16-bit) input
 
@@ -337,7 +361,8 @@ ctest --test-dir build --output-on-failure
 | `unit.utils` | Metrics, CLI parsing, CSV I/O, overlay rendering |
 | `unit.selection` | Drag, click, edge clamp, release, and the rubber band |
 | `unit.thermal` | 16-bit PGM decoding and malformed input, percentile stretch with hot/dead pixels, flat and tiny frames (synthetic data) |
-| `integration.*` | `vtt_synth` → `vtt --headless --gt --min-iou 0.65 --max-center-error 8` for both algorithms, overlay video, synthetic 16-bit thermal sequence |
+| `unit.dataset` | Sequence discovery, natural image order, OTB/VOT ground truth, multi-target files, frame alignment, one-pass AUC / precision |
+| `integration.*` | `vtt_synth` → `vtt --headless --gt --min-iou 0.65 --max-center-error 8` for both algorithms, overlay video, synthetic 16-bit thermal sequence, `vtt_bench` on a synthetic OTB layout |
 
 CI additionally runs the suite under ASan/UBSan, clang-tidy (`.clang-tidy`, warnings as errors), cppcheck and CodeQL, and publishes coverage to GitHub Pages.
 
@@ -361,7 +386,8 @@ CI additionally runs the suite under ASan/UBSan, clang-tidy (`.clang-tidy`, warn
 .
 ├── apps/
 │   ├── vtt.cpp              # tracker application: capture, GUI/headless loop, CSV, summary
-│   └── vtt_synth.cpp        # synthetic sequence + ground-truth generator
+│   ├── vtt_synth.cpp        # synthetic sequence + ground-truth generator
+│   └── vtt_bench.cpp        # one-pass benchmark on OTB / VOT / GOT-10k layout sequences
 ├── include/vtt/             # public headers (documented with Doxygen)
 │   ├── tracker.hpp          # pipeline + state machine
 │   ├── mosse.hpp kcf.hpp    # translation correlation filters
@@ -373,6 +399,7 @@ CI additionally runs the suite under ASan/UBSan, clang-tidy (`.clang-tidy`, warn
 │   ├── synthetic.hpp        # deterministic test scene
 │   ├── thermal.hpp          # 16-bit PGM input and contrast normalisation
 │   ├── selection.hpp        # live drag / click / release gestures
+│   ├── dataset.hpp          # OTB / VOT / GOT-10k sequence discovery and ground truth
 │   └── overlay.hpp csv.hpp cli.hpp metrics.hpp types.hpp
 ├── src/                     # implementations
 ├── tests/                   # CTest suites + minimal harness, LSan suppressions
@@ -397,6 +424,7 @@ CI additionally runs the suite under ASan/UBSan, clang-tidy (`.clang-tidy`, warn
 - [ ] Closed-loop gimbal: crop the scene by the boresight so control affects the image
 - [ ] Interacting Multiple Model (CV + CA) filter for manoeuvring targets
 - [x] Thermal (16-bit) input path and contrast normalisation for IR sensors (synthetic data only)
+- [x] One-pass benchmark runner for OTB / VOT / GOT-10k sequence layouts (`vtt_bench`)
 - [ ] Serial / UDP output of gimbal commands (e.g. MAVLink `GIMBAL_MANAGER_SET_ATTITUDE`)
 - [ ] Multi-threaded capture / tracking pipeline and ARM (Jetson, Raspberry Pi) benchmarks
 

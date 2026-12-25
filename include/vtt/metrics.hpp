@@ -15,6 +15,29 @@ namespace vtt {
 /// Euclidean distance between box centres (px).
 [[nodiscard]] double center_error(const cv::Rect2d& a, const cv::Rect2d& b) noexcept;
 
+/// OTB one-pass success, precision and overlap. Frames without annotation are not added.
+class OnePassStats {
+public:
+    void add(const cv::Rect2d& estimate, const cv::Rect2d& truth);
+
+    [[nodiscard]] std::size_t count() const noexcept { return count_; }
+    /// Mean of Success(t) for t = 0, 0.05, ..., 1.0 (IoU > t).
+    [[nodiscard]] double auc() const noexcept;
+    /// Fraction of scored frames with centre error <= 20 px.
+    [[nodiscard]] double precision_20px() const noexcept;
+    /// Fraction of scored frames with normalised centre error <= 0.2.
+    [[nodiscard]] double normalised_precision() const noexcept;
+    [[nodiscard]] double mean_iou() const noexcept;
+
+private:
+    static constexpr int kThresholds = 21;
+    std::size_t count_ = 0;
+    std::size_t precise_ = 0;
+    std::size_t normalised_precise_ = 0;
+    std::size_t successes_[kThresholds]{};
+    double iou_sum_ = 0.0;
+};
+
 /// Accumulates per-frame accuracy against ground truth.
 class AccuracyStats {
 public:

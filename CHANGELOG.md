@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- One-pass benchmark runner `vtt_bench` for OTB, VOT and GOT-10k directory layouts: sequence discovery, ground-truth parsing (rectangles and polygons), AUC, precision at 20 px, normalised precision at 0.2 and mean IoU. `vtt_synth --frames-dir DIR` writes a synthetic sequence in the OTB layout. No dataset is downloaded or bundled.
 - 16-bit thermal input: `vtt --thermal --input FILE` reads concatenated binary PGM frames and stretches each one between two percentiles (`--thermal-percentiles`, default 0.5,99.9) with a minimum span (`--thermal-min-span`, default 32 counts) for flat frames. Malformed files stop with an error. `vtt_synth --thermal` writes a synthetic test sequence. Not tested with a real IR sensor.
 - One Euro smoothing of the drawn box and the gimbal aim point while the target is tracking or occluded. `--smooth-min-cutoff` (default 1.5 Hz), `--smooth-beta` (default 0.02), and `--no-smooth`. The filter resets on lock, release, and re-anchor, and holds its state across a refine. Telemetry CSV appends `smooth_cx,smooth_cy`.
 - Python companion `python/vtt_detect.py` for YOLO detection and optional Orbbec depth.

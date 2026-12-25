@@ -3,23 +3,30 @@
 #include "vtt/synthetic.hpp"
 #include "vtt/thermal.hpp"
 
+#include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
 namespace {
 
 constexpr const char* kUsage = R"(Usage: vtt_synth --out VIDEO.avi [--gt GT.csv] [options]
+       vtt_synth --frames-dir DIR [--gt GT.csv] [options]
 
   --out PATH              Output video (MJPG .avi)
+  --frames-dir DIR        Write an OTB-layout sequence (DIR/img/0001.png ... and
+                          DIR/groundtruth_rect.txt, 1-based) instead of a video
   --gt PATH               Ground-truth CSV (frame,x,y,w,h,visibility)
   --frames N              Number of frames (default 300)
   --size WxH              Frame size (default 640x480)
@@ -69,6 +76,7 @@ int main(int argc, char** argv) {
         const std::vector<std::string> args(argv + 1, argv + argc);
         vtt::SyntheticConfig config;
         std::string video_path;
+        std::string frames_dir;
         std::string gt_path;
         bool thermal = false;
         for (std::size_t i = 0; i < args.size(); ++i) {
@@ -89,6 +97,8 @@ int main(int argc, char** argv) {
             const auto real = to_double(value);
             if (flag == "--out") {
                 video_path = value;
+            } else if (flag == "--frames-dir") {
+                frames_dir = value;
             } else if (flag == "--gt") {
                 gt_path = value;
             } else if (flag == "--frames" && integer && *integer > 0) {
@@ -115,25 +125,50 @@ int main(int argc, char** argv) {
                 return fail("invalid option or value: " + flag);
             }
         }
-        if (video_path.empty()) {
-            return fail("--out is required");
+        if (video_path.empty() && frames_dir.empty()) {
+            return fail("--out or --frames-dir is required");
+        }
+        if (thermal && !frames_dir.empty()) {
+            return fail("--thermal cannot be combined with --frames-dir");
+        }
+        if (thermal && video_path.empty()) {
+            return fail("--thermal requires --out");
         }
 
         const vtt::SyntheticScene scene(config);
         cv::VideoWriter writer;
         std::ofstream thermal_out;
-        if (thermal) {
-            thermal_out.open(video_path, std::ios::binary);
-            if (!thermal_out) {
-                return fail("cannot open " + video_path);
+        std::ofstream otb_gt;
+        std::filesystem::path image_dir;
+        if (!frames_dir.empty()) {
+            image_dir = std::filesystem::path(frames_dir) / "img";
+            std::error_code ec;
+            std::filesystem::create_directories(image_dir, ec);
+            if (ec) {
+                return fail("cannot create " + image_dir.string());
             }
-        } else {
-            writer.open(video_path, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), config.fps,
-                        config.frame_size);
-            if (!writer.isOpened()) {
-                return fail("cannot open video writer for " + video_path);
+            const std::filesystem::path gt_rect = std::filesystem::path(frames_dir) / "groundtruth_rect.txt";
+            otb_gt.open(gt_rect);
+            if (!otb_gt) {
+                return fail("cannot open " + gt_rect.string());
             }
-            writer.set(cv::VIDEOWRITER_PROP_QUALITY, 95.0);
+            otb_gt.setf(std::ios::fixed);
+            otb_gt.precision(3);
+        }
+        if (!video_path.empty()) {
+            if (thermal) {
+                thermal_out.open(video_path, std::ios::binary);
+                if (!thermal_out) {
+                    return fail("cannot open " + video_path);
+                }
+            } else {
+                writer.open(video_path, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), config.fps,
+                            config.frame_size);
+                if (!writer.isOpened()) {
+                    return fail("cannot open video writer for " + video_path);
+                }
+                writer.set(cv::VIDEOWRITER_PROP_QUALITY, 95.0);
+            }
         }
         std::ofstream gt;
         if (!gt_path.empty()) {
@@ -147,10 +182,23 @@ int main(int argc, char** argv) {
         }
         for (int f = 0; f < config.num_frames; ++f) {
             const cv::Mat image = scene.render(f);
-            if (thermal) {
-                vtt::write_pgm16(thermal_out, to_thermal(image));
-            } else {
-                writer.write(image);
+            if (!frames_dir.empty()) {
+                std::ostringstream name;
+                name << std::setw(4) << std::setfill('0') << (f + 1) << ".png";
+                const std::filesystem::path png = image_dir / name.str();
+                if (!cv::imwrite(png.string(), image)) {
+                    return fail("cannot write " + png.string());
+                }
+                const vtt::GroundTruth truth = scene.ground_truth(f);
+                otb_gt << (truth.box.x + 1.0) << ',' << (truth.box.y + 1.0) << ',' << truth.box.width
+                       << ',' << truth.box.height << '\n';
+            }
+            if (!video_path.empty()) {
+                if (thermal) {
+                    vtt::write_pgm16(thermal_out, to_thermal(image));
+                } else {
+                    writer.write(image);
+                }
             }
             if (gt.is_open()) {
                 const vtt::GroundTruth truth = scene.ground_truth(f);
@@ -162,8 +210,13 @@ int main(int argc, char** argv) {
             std::cerr << "error: cannot write " << video_path << '\n';
             return 1;
         }
+        if (otb_gt.is_open() && !otb_gt.flush()) {
+            std::cerr << "error: cannot write " << frames_dir << "/groundtruth_rect.txt\n";
+            return 1;
+        }
         const cv::Rect2d first = scene.ground_truth(0).box;
-        std::cout << "wrote " << config.num_frames << " frames to " << video_path
+        const std::string written_to = !frames_dir.empty() ? frames_dir : video_path;
+        std::cout << "wrote " << config.num_frames << " frames to " << written_to
                   << "\ninitial ROI: " << cvRound(first.x) << ',' << cvRound(first.y) << ','
                   << cvRound(first.width) << ',' << cvRound(first.height) << '\n';
         return 0;

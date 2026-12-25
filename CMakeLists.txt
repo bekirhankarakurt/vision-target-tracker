@@ -14,7 +14,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-option(VTT_BUILD_APPS "Build the vtt and vtt_synth executables" ON)
+option(VTT_BUILD_APPS "Build the vtt, vtt_synth and vtt_bench executables" ON)
 option(VTT_BUILD_TESTS "Build unit and integration tests" ON)
 option(VTT_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(VTT_ENABLE_SANITIZERS "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -41,6 +41,7 @@ add_library(vtt_core STATIC
   src/synthetic.cpp
   src/overlay.cpp
   src/csv.cpp
+  src/dataset.cpp
   src/cli.cpp
   src/selection.cpp
   src/fusion.cpp
@@ -62,10 +63,14 @@ if(VTT_BUILD_APPS)
   vtt_set_project_options(vtt)
 
   add_executable(vtt_synth apps/vtt_synth.cpp)
-  target_link_libraries(vtt_synth PRIVATE vtt_core opencv_videoio)
+  target_link_libraries(vtt_synth PRIVATE vtt_core opencv_imgcodecs opencv_videoio)
   vtt_set_project_options(vtt_synth)
 
-  install(TARGETS vtt vtt_synth RUNTIME DESTINATION bin)
+  add_executable(vtt_bench apps/vtt_bench.cpp)
+  target_link_libraries(vtt_bench PRIVATE vtt_core opencv_imgcodecs)
+  vtt_set_project_options(vtt_bench)
+
+  install(TARGETS vtt vtt_synth vtt_bench RUNTIME DESTINATION bin)
 endif()
 
 if(VTT_BUILD_TESTS)
