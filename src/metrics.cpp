@@ -37,7 +37,7 @@ void OnePassStats::add(const cv::Rect2d& estimate, const cv::Rect2d& truth) {
     normalised_precise_ += std::hypot(ndx, ndy) <= 0.2 ? 1U : 0U;
     for (int i = 0; i < kThresholds; ++i) {
         const double threshold = static_cast<double>(i) / 20.0;
-        successes_[i] += overlap > threshold ? 1U : 0U;
+        successes_[static_cast<std::size_t>(i)] += overlap > threshold ? 1U : 0U;
     }
 }
 

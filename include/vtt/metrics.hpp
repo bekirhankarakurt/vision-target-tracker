@@ -4,6 +4,7 @@
 
 #include <opencv2/core.hpp>
 
+#include <array>
 #include <cstddef>
 #include <vector>
 
@@ -34,7 +35,7 @@ private:
     std::size_t count_ = 0;
     std::size_t precise_ = 0;
     std::size_t normalised_precise_ = 0;
-    std::size_t successes_[kThresholds]{};
+    std::array<std::size_t, kThresholds> successes_{};
     double iou_sum_ = 0.0;
 };
 
